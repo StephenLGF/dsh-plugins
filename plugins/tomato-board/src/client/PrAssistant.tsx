@@ -88,6 +88,12 @@ interface ReviewResult {
   time: number
 }
 
+interface UpgradeDocPreview {
+  fileName: string
+  content: string
+  truncated: boolean
+}
+
 interface ConflictLink {
   operationId: string
   sessionId: string
@@ -119,8 +125,30 @@ interface ConflictGitStatus {
 
 const EMPTY_REVIEW_EVENTS = { entries: [], hasMore: false, revision: 0, change: { kind: 'replace' as const, entries: [] } }
 
+const PR_DETAIL_CACHE_LIMIT = 20
+// 模块级缓存：工作台关闭时整棵树卸载（TomatoBoard 在 board.open=false 时 return null），
+// useRef 缓存会随之丢失；模块级 Map 让同一网页会话内重开面板、反复进出 PR 详情
+// 都能先回显缓存内容，再在后台 revalidate。
+const prDetailCache = new Map<string, PullRequestDetail>()
+
+function readPrDetailCache(key: string): PullRequestDetail | undefined {
+  const value = prDetailCache.get(key)
+  if (value) {
+    prDetailCache.delete(key)
+    prDetailCache.set(key, value)
+  }
+  return value
+}
+
+function writePrDetailCache(key: string, value: PullRequestDetail) {
+  prDetailCache.delete(key)
+  if (prDetailCache.size >= PR_DETAIL_CACHE_LIMIT) prDetailCache.delete(prDetailCache.keys().next().value!)
+  prDetailCache.set(key, value)
+}
+
 const HIDDEN_REPOSITORIES_KEY = 'prAssistant.hiddenRepositories.v1'
 const REVIEW_SESSION_LINKS_KEY = 'prAssistant.reviewSessionLinks.v1'
+const UPGRADE_DOC_SESSION_LINKS_KEY = 'prAssistant.upgradeDocSessionLinks.v1'
 const CONFLICT_LINKS_KEY = 'prAssistant.conflictLinks.v1'
 type HarnessSessionId = Parameters<Context['sessions']['binding']>[0]
 
@@ -128,24 +156,24 @@ function reviewLinkKey(repository: RepositoryResult, pullRequest: PullRequest) {
   return `${repository.workspaceId}:${pullRequest.number}`
 }
 
-function readReviewSessionLinks(): Record<string, string> {
+function readSessionLinks(storageKey: string): Record<string, string> {
   try {
-    const value = JSON.parse(window.localStorage.getItem(REVIEW_SESSION_LINKS_KEY) ?? '{}')
+    const value = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}')
     return value && typeof value === 'object' ? value as Record<string, string> : {}
   } catch {
     return {}
   }
 }
 
-function linkedReviewSession(repository: RepositoryResult, pullRequest: PullRequest): HarnessSessionId | null {
-  const value = readReviewSessionLinks()[reviewLinkKey(repository, pullRequest)]
+function linkedSession(repository: RepositoryResult, pullRequest: PullRequest, storageKey: string): HarnessSessionId | null {
+  const value = readSessionLinks(storageKey)[reviewLinkKey(repository, pullRequest)]
   return typeof value === 'string' && value ? value as HarnessSessionId : null
 }
 
-function saveReviewSession(repository: RepositoryResult, pullRequest: PullRequest, sessionId: HarnessSessionId) {
-  const links = readReviewSessionLinks()
+function saveSession(repository: RepositoryResult, pullRequest: PullRequest, sessionId: HarnessSessionId, storageKey: string) {
+  const links = readSessionLinks(storageKey)
   links[reviewLinkKey(repository, pullRequest)] = String(sessionId)
-  window.localStorage.setItem(REVIEW_SESSION_LINKS_KEY, JSON.stringify(links))
+  window.localStorage.setItem(storageKey, JSON.stringify(links))
 }
 
 function readConflictLinks(): Record<string, ConflictLink> {
@@ -169,13 +197,20 @@ function saveConflictLink(repository: RepositoryResult, pullRequest: PullRequest
 }
 
 function findReviewSession(ctx: Context, repository: RepositoryResult, pullRequest: PullRequest): HarnessSessionId | null {
+  return findTaskSession(ctx, repository, pullRequest, REVIEW_SESSION_LINKS_KEY, `[PR #${pullRequest.number}] ${pullRequest.title}`)
+}
+
+function findUpgradeDocSession(ctx: Context, repository: RepositoryResult, pullRequest: PullRequest): HarnessSessionId | null {
+  return findTaskSession(ctx, repository, pullRequest, UPGRADE_DOC_SESSION_LINKS_KEY, `[升级文档 PR #${pullRequest.number}] ${pullRequest.title}`)
+}
+
+function findTaskSession(ctx: Context, repository: RepositoryResult, pullRequest: PullRequest, storageKey: string, expectedTitle: string): HarnessSessionId | null {
   const snapshot = ctx.sessions.list.getSnapshot()
-  // 只有至少跑过一轮对话的评审会话才算「已关联」：blank 会话（创建后没跑起来、
-  // 流程失败留下的空壳等）不拦截入口，让它走选项目的新建评审流程。
+  // 只有至少跑过一轮对话的任务会话才算「已关联」：blank 会话（创建后没跑起来、
+  // 流程失败留下的空壳等）不拦截入口，让它走选项目的新建流程。
   const hasConversation = (id: HarnessSessionId) => snapshot.byId[id]?.blank === false
-  const linked = linkedReviewSession(repository, pullRequest)
+  const linked = linkedSession(repository, pullRequest, storageKey)
   if (linked && hasConversation(linked)) return linked
-  const expectedTitle = `[PR #${pullRequest.number}] ${pullRequest.title}`
   return snapshot.ids.find(id => {
     const summary = snapshot.byId[id]
     return summary?.title === expectedTitle && summary.cwd === repository.localPath && summary.blank === false
@@ -247,6 +282,22 @@ async function copyToClipboard(text: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+function CopyButton({ text, label = '复制' }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1600)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  return (
+    <button
+      type="button"
+      aria-live="polite"
+      onClick={() => { void copyToClipboard(text).then(ok => { if (ok) setCopied(true) }) }}
+    >{copied ? '已复制 ✓' : label}</button>
+  )
 }
 
 async function inspectWorkspace(workspace: WorkspaceView): Promise<RepositoryResult> {
@@ -457,6 +508,28 @@ function buildReviewPrompt(repository: RepositoryResult, pullRequest: PullReques
   ].join('\n')
 }
 
+const UPGRADE_DOC_SKILL_PATH = '/Users/gengfeng/.cursor/skills/gitee-pr-code-review/upgrade-document/SKILL.md'
+
+function buildUpgradeDocPrompt(repository: RepositoryResult, pullRequest: PullRequest, detail: PullRequestDetail) {
+  const commits = detail.commits.length
+    ? detail.commits.map((commit, index) => `${index + 1}. ${commit.sha.slice(0, 12)} ${commit.title || '无提交说明'}（${commit.author || '未知作者'}）`).join('\n')
+    : '提交信息暂不可用。'
+  const description = detail.description.trim() || '未提供 PR 说明。'
+
+  return [
+    `请基于当前仓库的 PR #${pullRequest.number} 一键整理本期升级文档。`,
+    `标题：${detail.title}`,
+    `分支：${detail.sourceBranch} → ${detail.targetBranch}`,
+    `PR 说明：\n${description}`,
+    `本 PR 的提交记录（共 ${detail.commitCount ?? detail.commits.length} 个）：\n${commits}`,
+    `工作流程：先阅读 ${UPGRADE_DOC_SKILL_PATH}（跳过 frontmatter，其 references/ 相对链接同目录解析），严格按其中「升级文档」流程执行：固定本轮 Git 证据、提取并核验番茄卡片、区分需求与独立 Bugfix、检查 YAML 配置与前后置操作、核验卡片测试与完成状态。`,
+    '如果该文件不可读，按以下要点执行：从 commit subject/body 和 PR 关联信息提取番茄卡片编号；Story/需求类型进需求表，独立 Bug 按卡片去重后单列 Bugfix（格式 `- [卡片编号](真实卡片链接) 修复说明。`）；子 Bug 归入对应需求不重复展示；负责人和 QA 从卡片字段读取；检查 YAML/环境变量/迁移等前后置操作；说明文案用一句话表达用户可感知的变化。',
+    '本期升级日期、飞书文档位置或上期模板等缺失信息直接问我，不要编造；不要为缺失字段阻塞可以完成的部分。',
+    `交付要求：先把预览以 Markdown 写入 ${repository.localPath}/upgrade-preview-pr-${pullRequest.number}.md（排版等同正式文档，不含待确认标记和过程说明；这是本地预览草稿，不要提交或 push）；最终回复只需说明预览文件位置，并注明“说明文案由 AI 根据卡片和代码变化整理”；我明确确认后才允许写入飞书。`,
+    '本次只做只读整理；不要修改代码、提交分支、合并 PR、流转卡片或向代码平台发表评论，除非我之后明确授权。',
+  ].join('\n')
+}
+
 function buildConflictPrompt(pullRequest: PullRequest, operation: ConflictLink) {
   return [
     `请在当前本地仓库中处理 PR #${pullRequest.number} 的合并冲突。`,
@@ -493,15 +566,17 @@ function flattenModels(catalog: ModelCatalog): ReviewModel[] {
 }
 
 function AiReviewDialog({
-  ctx, repository, pullRequest, detail, onClose, onStarted,
+  ctx, repository, pullRequest, detail, mode = 'review', onClose, onStarted,
 }: {
   ctx: Context
   repository: RepositoryResult
   pullRequest: PullRequest
   detail: PullRequestDetail
+  mode?: 'review' | 'upgrade-doc'
   onClose: () => void
   onStarted: () => void
 }) {
+  const isUpgradeDoc = mode === 'upgrade-doc'
   const [models, setModels] = useState<ReviewModel[]>([])
   const [selectedKey, setSelectedKey] = useState('')
   const [loading, setLoading] = useState(true)
@@ -540,17 +615,17 @@ function AiReviewDialog({
       })
       if (!selectedResult.ok) throw new Error(`模型选择失败：${selectedResult.error.message}`)
       const session = ctx.sessions.binding(sessionId)?.session
-      if (!session) throw new Error('新建评审对话未能在 Harness 中加载')
-      const renamed = await session.rename(`[PR #${pullRequest.number}] ${pullRequest.title}`)
-      if (!renamed.ok) throw new Error(`评审对话命名失败：${renamed.error.message}`)
-      const prompt = buildReviewPrompt(repository, pullRequest, detail)
+      if (!session) throw new Error('新建对话未能在 Harness 中加载')
+      const renamed = await session.rename(isUpgradeDoc ? `[升级文档 PR #${pullRequest.number}] ${pullRequest.title}` : `[PR #${pullRequest.number}] ${pullRequest.title}`)
+      if (!renamed.ok) throw new Error(`对话命名失败：${renamed.error.message}`)
+      const prompt = isUpgradeDoc ? buildUpgradeDocPrompt(repository, pullRequest, detail) : buildReviewPrompt(repository, pullRequest, detail)
       const prompted = await session.prompt([{ type: 'text', text: prompt }], 'queue')
-      if (!prompted.ok) throw new Error(`评审任务发送失败：${prompted.error.message}`)
-      saveReviewSession(repository, pullRequest, sessionId)
+      if (!prompted.ok) throw new Error(`任务发送失败：${prompted.error.message}`)
+      saveSession(repository, pullRequest, sessionId, isUpgradeDoc ? UPGRADE_DOC_SESSION_LINKS_KEY : REVIEW_SESSION_LINKS_KEY)
       ctx.sessions.open(sessionId)
       onStarted()
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'AI 评审启动失败')
+      setError(reason instanceof Error ? reason.message : isUpgradeDoc ? '升级文档任务启动失败' : 'AI 评审启动失败')
     } finally {
       setStarting(false)
     }
@@ -562,9 +637,11 @@ function AiReviewDialog({
       if (event.target === event.currentTarget) onClose()
     }}>
       <section className={css.reviewDialog} role="dialog" aria-modal="true" aria-labelledby="ai-review-title">
-        <span className={css.eyebrow}>AI CODE REVIEW</span>
-        <h2 id="ai-review-title">选择评审模型</h2>
-        <p>将为 {repository.repository} 的 PR #{pullRequest.number} 创建一个只读评审对话。</p>
+        <span className={css.eyebrow}>{isUpgradeDoc ? 'UPGRADE DOC' : 'AI CODE REVIEW'}</span>
+        <h2 id="ai-review-title">{isUpgradeDoc ? '选择整理模型' : '选择评审模型'}</h2>
+        <p>{isUpgradeDoc
+          ? `将为 ${repository.repository} 的 PR #${pullRequest.number} 创建一个只读升级文档对话，先交付本地预览。`
+          : `将为 ${repository.repository} 的 PR #${pullRequest.number} 创建一个只读评审对话。`}</p>
         {error ? <div className={css.reviewError} role="alert">{error}</div> : null}
         <label className={css.modelField}>
           <span>Harness 模型</span>
@@ -575,7 +652,7 @@ function AiReviewDialog({
         <div className={css.modelHint}>{loading ? '正在读取可用模型…' : selected?.description || selected?.providerName || '没有可用模型'}</div>
         <footer>
           <button type="button" disabled={starting} onClick={onClose}>取消</button>
-          <button type="button" disabled={!selected || loading || starting} onClick={() => void startReview()}>{starting ? '正在创建…' : '开始 AI 评审'}</button>
+          <button type="button" disabled={!selected || loading || starting} onClick={() => void startReview()}>{starting ? '正在创建…' : isUpgradeDoc ? '生成升级文档' : '开始 AI 评审'}</button>
         </footer>
       </section>
     </div>
@@ -592,7 +669,6 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
   )
   const overviewKey = 'pr-overview:' + JSON.stringify(workspaces.items.map(workspace => [workspace.workspaceId, workspace.path]).sort())
   const overviewScope = useRef(overviewKey)
-  const detailCache = useRef(new Map<string, PullRequestDetail>())
   const [results, setResults] = useState<RepositoryResult[]>(() => readViewCache(overviewKey, isPrOverview) ?? [])
   const resultsRef = useRef(results)
   resultsRef.current = results
@@ -605,7 +681,7 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
   const [detail, setDetail] = useState<PullRequestDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
-  const [reviewOpen, setReviewOpen] = useState(false)
+  const [reviewDialog, setReviewDialog] = useState<'review' | 'upgrade-doc' | null>(null)
   const [commitView, setCommitView] = useState(false)
   const [conflict, setConflict] = useState<ConflictLink | null>(null)
   const [conflictStatus, setConflictStatus] = useState<ConflictGitStatus | null>(null)
@@ -648,7 +724,7 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
     const cacheKey = JSON.stringify([selection.repository.localPath, selection.pullRequest.number])
     const controller = new AbortController()
     const query = new URLSearchParams({ path: selection.repository.localPath, number: String(selection.pullRequest.number), _t: String(Date.now()) })
-    setDetail(detailCache.current.get(cacheKey) ?? null)
+    setDetail(readPrDetailCache(cacheKey) ?? null)
     setDetailError(null)
     setDetailLoading(true)
     void fetch(`/api/tomato-board/pr/pull-request?${query}`, {
@@ -658,8 +734,7 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
       const body = await response.json() as PullRequestDetail & { error?: string }
       if (!response.ok) throw new Error(body.error || `请求失败 (${response.status})`)
       if (!controller.signal.aborted) {
-        if (detailCache.current.size >= 20) detailCache.current.delete(detailCache.current.keys().next().value!)
-        detailCache.current.set(cacheKey, body)
+        writePrDetailCache(cacheKey, body)
         setDetail(body)
       }
     }).catch(error => {
@@ -809,12 +884,40 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
 
   function openAiReview() {
     if (!selection) return
-    setReviewOpen(true)
+    setReviewDialog('review')
+  }
+
+  function openUpgradeDoc() {
+    if (!selection) return
+    setReviewDialog('upgrade-doc')
   }
 
   const linkedSessionId = selection ? findReviewSession(ctx, selection.repository, selection.pullRequest) : null
   const hasLinkedReview = linkedSessionId !== null
   const reviewResult = useReviewResult(ctx, linkedSessionId)
+  const upgradeDocSessionId = selection ? findUpgradeDocSession(ctx, selection.repository, selection.pullRequest) : null
+  const hasLinkedUpgradeDoc = upgradeDocSessionId !== null
+  const upgradeDocBinding = upgradeDocSessionId ? ctx.sessions.binding(upgradeDocSessionId) : undefined
+  const upgradeDocRunning = useSyncExternalStore(
+    listener => upgradeDocBinding?.session.subscribe(listener) ?? (() => {}),
+    () => upgradeDocBinding?.session.getSnapshot().running ?? false,
+    () => upgradeDocBinding?.session.getSnapshot().running ?? false,
+  )
+  const [upgradeDocPreview, setUpgradeDocPreview] = useState<UpgradeDocPreview | null>(null)
+  useEffect(() => {
+    setUpgradeDocPreview(null)
+    if (!visible || !selection || !hasLinkedUpgradeDoc || upgradeDocRunning) return
+    const controller = new AbortController()
+    const query = new URLSearchParams({ path: selection.repository.localPath, number: String(selection.pullRequest.number), _t: String(Date.now()) })
+    void fetch(`/api/tomato-board/pr/upgrade-doc?${query}`, { headers: { accept: 'application/json' }, signal: controller.signal })
+      .then(async response => {
+        if (response.status === 404) return
+        const body = await readApiJson<UpgradeDocPreview>(response)
+        if (!controller.signal.aborted) setUpgradeDocPreview(body)
+      })
+      .catch(() => { /* 预览读取失败时保留对话入口，不打断详情页 */ })
+    return () => controller.abort()
+  }, [visible, selection, hasLinkedUpgradeDoc, upgradeDocRunning])
   const conflictSessionId = conflict?.sessionId as HarnessSessionId | undefined
   const conflictResult = useReviewResult(ctx, conflictSessionId ?? null)
 
@@ -862,6 +965,7 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
                 <div className={css.detailActions}>
                   {detail.conflictStatus === 'conflicting' ? <button className={css.conflictButton} type="button" disabled={conflictBusy} onClick={() => void startConflictResolution()}>{conflict ? '重新处理冲突' : conflictBusy ? '正在预检…' : '一键处理冲突'}</button> : null}
                   <button className={css.reviewButton} type="button" onClick={openAiReview}>{hasLinkedReview ? '重新分析' : 'AI 评审'}</button>
+                  <button className={css.docButton} type="button" onClick={openUpgradeDoc}>{hasLinkedUpgradeDoc ? '重新生成升级文档' : '生成升级文档'}</button>
                   <button type="button" onClick={() => window.open(detail.url, '_blank', 'noopener,noreferrer')}>打开 PR ↗</button>
                 </div>
               </section>
@@ -902,6 +1006,7 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
                   <header>
                     <div><span className={css.eyebrow}>AI REVIEW</span><h3>AI 分析结果</h3></div>
                     <div className={css.reviewResultActions}>
+                      <CopyButton text={reviewResult.text} />
                       <button type="button" disabled={commentBusy} onClick={() => void publishReviewToPr()}>{commentBusy ? '发布中…' : '评论到 PR'}</button>
                       <button type="button" onClick={() => { if (linkedSessionId) { ctx.sessions.open(linkedSessionId); close() } }}>打开评审对话 ↗</button>
                     </div>
@@ -914,6 +1019,24 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
                   <span className={css.eyebrow}>AI REVIEW</span>
                   <strong>AI 分析正在处理中</strong>
                   <button type="button" onClick={() => { if (linkedSessionId) { ctx.sessions.open(linkedSessionId); close() } }}>查看评审对话</button>
+                </section>
+              ) : null}
+              {upgradeDocPreview ? (
+                <section className={css.reviewResult}>
+                  <header>
+                    <div><span className={css.eyebrow}>UPGRADE DOC</span><h3>升级文档预览 · {upgradeDocPreview.fileName}</h3></div>
+                    <div className={css.reviewResultActions}>
+                      <CopyButton text={upgradeDocPreview.content} label="复制 Markdown" />
+                      <button type="button" onClick={() => { if (upgradeDocSessionId) { ctx.sessions.open(upgradeDocSessionId); close() } }}>打开升级文档对话 ↗</button>
+                    </div>
+                  </header>
+                  <pre>{upgradeDocPreview.content}{upgradeDocPreview.truncated ? '\n…（内容过长，已截断，完整内容请查看产物文件）' : ''}</pre>
+                </section>
+              ) : hasLinkedUpgradeDoc ? (
+                <section className={css.reviewPending}>
+                  <span className={css.eyebrow}>UPGRADE DOC</span>
+                  <strong>{upgradeDocRunning ? '升级文档正在整理中' : '预览文件尚未生成，请到对话中确认进度'}</strong>
+                  <button type="button" onClick={() => { if (upgradeDocSessionId) { ctx.sessions.open(upgradeDocSessionId); close() } }}>查看升级文档对话</button>
                 </section>
               ) : null}
               <section className={css.files}>
@@ -986,13 +1109,14 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
         {!loading && filtered.length === 0 ? <div className={css.noResults}>没有匹配的仓库</div> : null}
         </main>
       )}</div>
-      {reviewOpen && selection && detail ? (
+      {reviewDialog && selection && detail ? (
         <AiReviewDialog
           ctx={ctx}
           repository={selection.repository}
           pullRequest={selection.pullRequest}
           detail={detail}
-          onClose={() => setReviewOpen(false)}
+          mode={reviewDialog}
+          onClose={() => setReviewDialog(null)}
           onStarted={close}
         />
       ) : null}

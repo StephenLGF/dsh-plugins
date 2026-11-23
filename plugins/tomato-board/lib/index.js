@@ -88,7 +88,13 @@ const CONFLICT_PREFLIGHT_ROUTE = "/api/tomato-board/pr/conflict/preflight";
 const CONFLICT_STATUS_ROUTE = "/api/tomato-board/pr/conflict/status";
 const CONFLICT_PUSH_ROUTE = "/api/tomato-board/pr/conflict/push";
 const REVIEW_COMMENT_ROUTE = "/api/tomato-board/pr/review/comment";
+const UPGRADE_DOC_ROUTE = "/api/tomato-board/pr/upgrade-doc";
 const MAX_REVIEW_COMMENT_LENGTH = 2e4;
+const MAX_UPGRADE_DOC_LENGTH = 256 * 1024;
+/** 升级文档预览产物固定写在仓库根目录，文件名只由 PR 编号构成，避免路径穿越。 */
+function upgradeDocFileName(number) {
+	return `upgrade-preview-pr-${number}.md`;
+}
 var ClientInputError = class extends Error {};
 const conflictOperations = /* @__PURE__ */ new Map();
 function normalizeGiteeConflictStatus(detail) {
@@ -790,6 +796,30 @@ function registerPrAssistant(ctx, config = {}) {
 			}
 		}
 	}), "pr-assistant: review comment route");
+	ctx.effect(() => webServer.register({
+		kind: "exact",
+		path: UPGRADE_DOC_ROUTE,
+		async handler(request, response) {
+			if (request.method !== "GET") return sendJson$1(response, 405, { error: "Method not allowed" });
+			const url = new URL(request.url ?? UPGRADE_DOC_ROUTE, "http://localhost");
+			const requestedPath = url.searchParams.get("path")?.trim();
+			const number = Number(url.searchParams.get("number"));
+			if (!requestedPath || !Number.isInteger(number) || number <= 0) return sendJson$1(response, 400, { error: "无效的升级文档请求" });
+			try {
+				const path = await validateRepositoryPath(requestedPath, config);
+				const fileName = upgradeDocFileName(number);
+				const content = await readFile(join(path, fileName), "utf8");
+				sendJson$1(response, 200, {
+					fileName,
+					content: content.slice(0, MAX_UPGRADE_DOC_LENGTH),
+					truncated: content.length > MAX_UPGRADE_DOC_LENGTH
+				});
+			} catch (error) {
+				if (error.code === "ENOENT") return sendJson$1(response, 404, { error: "升级文档预览尚未生成" });
+				sendJson$1(response, error instanceof ClientInputError ? 400 : 502, { error: error instanceof Error ? error.message : "升级文档预览读取失败" });
+			}
+		}
+	}), "pr-assistant: upgrade doc route");
 	ctx.effect(() => webServer.register({
 		kind: "exact",
 		path: CONFLICT_PREFLIGHT_ROUTE,

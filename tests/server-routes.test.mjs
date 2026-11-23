@@ -19,10 +19,11 @@ function loadRoutes(apply, config = {}) {
 test('the workboard owns every PR endpoint without a standalone plugin or duplicate route', () => {
   const routes = loadRoutes(applyTomatoBoard)
   const pr = routes.filter(route => route.path.startsWith('/api/tomato-board/pr/'))
-  assert.equal(pr.length, 7)
+  assert.equal(pr.length, 8)
   assert.equal(new Set(routes.map(route => route.path)).size, routes.length)
   assert.ok(pr.some(route => route.path.endsWith('/conflict/push')))
   assert.ok(pr.some(route => route.path.endsWith('/review/comment')))
+  assert.ok(pr.some(route => route.path.endsWith('/upgrade-doc')))
   assert.equal(routes.some(route => route.path.startsWith('/api/pr-assistant')), false)
 })
 
@@ -72,6 +73,32 @@ test('read routes reject unsupported methods', async () => {
   const route = loadRoutes(applyTomatoBoard).find(item => item.path === '/api/tomato-board/pr/repository')
   const result = await invoke(route, { method: 'POST', url: '/api/tomato-board/pr/repository?path=/tmp/repo' })
   assert.equal(result.status, 405)
+})
+
+test('upgrade doc route reads the generated preview file from the repository root', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'tomato-board-upgrade-doc-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const route = loadRoutes(applyTomatoBoard).find(item => item.path === '/api/tomato-board/pr/upgrade-doc')
+
+  const missing = await invoke(route, { method: 'GET', url: `/api/tomato-board/pr/upgrade-doc?path=${encodeURIComponent(dir)}&number=12` })
+  assert.equal(missing.status, 404)
+
+  await writeFile(join(dir, 'upgrade-preview-pr-12.md'), '# 升级文档\n\n- 需求 A\n', 'utf8')
+  const found = await invoke(route, { method: 'GET', url: `/api/tomato-board/pr/upgrade-doc?path=${encodeURIComponent(dir)}&number=12` })
+  assert.equal(found.status, 200)
+  assert.equal(found.body.fileName, 'upgrade-preview-pr-12.md')
+  assert.equal(found.body.content, '# 升级文档\n\n- 需求 A\n')
+  assert.equal(found.body.truncated, false)
+})
+
+test('upgrade doc route rejects invalid input', async () => {
+  const route = loadRoutes(applyTomatoBoard).find(item => item.path === '/api/tomato-board/pr/upgrade-doc')
+  const relative = await invoke(route, { method: 'GET', url: '/api/tomato-board/pr/upgrade-doc?path=relative/repo&number=12' })
+  assert.equal(relative.status, 400)
+  const badNumber = await invoke(route, { method: 'GET', url: '/api/tomato-board/pr/upgrade-doc?path=/tmp&number=../../etc/passwd' })
+  assert.equal(badNumber.status, 400)
+  const wrongMethod = await invoke(route, { method: 'POST', url: '/api/tomato-board/pr/upgrade-doc?path=/tmp&number=12' })
+  assert.equal(wrongMethod.status, 405)
 })
 
 
