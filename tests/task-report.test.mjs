@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createTaskReportService, loadTaskReportConstraints } from '../plugins/tomato-board/src/task-report.ts'
-import { reportWeek, suggestReportDays } from '../plugins/tomato-board/src/task-report-model.ts'
+import { reportDates, reportWeek, suggestReportDays } from '../plugins/tomato-board/src/task-report-model.ts'
 
 const user = { userId: 'owner1', username: 'alice' }
 const input = {
@@ -207,4 +207,31 @@ test('tracking tasks use the same verified reporting workflow', async () => {
   assert.equal(result.outcome, 'success')
   assert.equal(result.currentStatus, '工时核对中')
   assert.equal(ctx.item.values.StoryPoint1, .5)
+})
+
+
+test('report dates follow moved or resized plans instead of stale actual dates', () => {
+  const moved = { status: '新建', start: '2026-11-26', end: '2026-11-27', actualStart: '2026-12-02', actualEnd: '2026-12-03' }
+  assert.deepEqual(reportDates(moved), { start: '2026-11-26', end: '2026-11-27' })
+  assert.deepEqual(reportDates({ ...moved, status: '进行中', start: '2026-11-25' }), { start: '2026-11-25', end: '2026-11-27' })
+  assert.deepEqual(reportDates({ ...moved, start: '2026-11-29', end: '2026-12-03' }), { start: '2026-11-29', end: '2026-12-03' })
+})
+
+test('manual report dates override the plan and clearing an input stays empty for validation', () => {
+  const moved = { status: '进行中', start: '2026-11-26', end: '2026-11-27', actualStart: '2026-12-02', actualEnd: '2026-12-03' }
+  assert.deepEqual(reportDates(moved, { start: '2026-11-25', end: '2026-11-28' }), { start: '2026-11-25', end: '2026-11-28' })
+  assert.deepEqual(reportDates(moved, { start: '' }), { start: '', end: '2026-11-27' })
+  for (const status of ['工时核对', '工时核对中', '已完成', '已取消', '延期解决']) {
+    assert.deepEqual(reportDates({ ...moved, status }), { start: '2026-12-02', end: '2026-12-03' })
+  }
+})
+
+test('reporting replaces stale actual dates with current plan dates while checking the original server snapshot', async () => {
+  const ctx = setup()
+  Object.assign(ctx.item.values, { StartDate: '2026-12-02', ActualFinishTime: '2026-12-03', StoryPoint1: 2 })
+  const dates = reportDates({ status: '新建', start: input.expectedStart, end: input.expectedEnd, actualStart: '2026-12-02', actualEnd: '2026-12-03' })
+  const result = await ctx.report({ ...input, expectedActualStart: '2026-12-02', expectedActualEnd: '2026-12-03', expectedActualDays: 2, actualStart: dates.start, actualEnd: dates.end })
+  assert.equal(result.outcome, 'success')
+  assert.equal(new Date(ctx.item.values.StartDate + 8 * 3600_000).toISOString().slice(0, 10), input.expectedStart)
+  assert.equal(new Date(ctx.item.values.ActualFinishTime + 8 * 3600_000).toISOString().slice(0, 10), input.expectedEnd)
 })

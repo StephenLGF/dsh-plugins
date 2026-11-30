@@ -3,7 +3,7 @@ import { Tag } from './Tag.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { addDays } from '../worktime-model.ts'
-import { reportWeek, suggestReportDays } from '../task-report-model.ts'
+import { isReportTerminal as terminal, reportDates, reportWeek, suggestReportDays } from '../task-report-model.ts'
 import type { TaskReportConstraints, TaskReportInput, TaskReportResult } from '../task-report.ts'
 import { TomatoLinkButton } from './TomatoLinkButton.tsx'
 import css from './worktime.module.css'
@@ -14,7 +14,6 @@ interface ReportTask {
 }
 type Request = <T>(path: string, input?: unknown, signal?: AbortSignal) => Promise<T>
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
-const terminal = (status: string) => ['工时核对', '工时核对中', '已完成', '已取消', '延期解决'].includes(status)
 const errorText = (error: unknown) => error instanceof Error ? error.message : '报工失败'
 const outcomeText = { success: '报工成功', skipped: '已报工，跳过', failed: '未完成', partial: '部分完成', unknown: '结果待核对' }
 
@@ -42,8 +41,8 @@ export function TaskReport({ request, onClose, onSaved, onNotify }: {
     return { ...allocation, conflicts: allocation.conflicts.filter(value => value.itemKeys.some(key => selected.has(key))) }
   }, [tasks, selected, week])
   const daysFor = (task: ReportTask) => Number(drafts[task.itemKey]?.days ?? suggestions.days[task.itemKey] ?? 0)
-  const startFor = (task: ReportTask) => drafts[task.itemKey]?.start ?? (task.actualStart || task.start)
-  const endFor = (task: ReportTask) => drafts[task.itemKey]?.end ?? (task.actualEnd || task.end)
+  const startFor = (task: ReportTask) => reportDates(task, drafts[task.itemKey]).start
+  const endFor = (task: ReportTask) => reportDates(task, drafts[task.itemKey]).end
   const total = selectedTasks.reduce((sum, task) => sum + daysFor(task), 0)
   const invalid = selectedTasks.some(task => !Number.isFinite(daysFor(task)) || daysFor(task) <= 0 || !Number.isInteger(daysFor(task) * 2)
     || !startFor(task) || !endFor(task) || endFor(task) < startFor(task)
@@ -118,7 +117,7 @@ export function TaskReport({ request, onClose, onSaved, onNotify }: {
           <button type="button" className={css.reportToolbarButton} disabled={busy || loading} onClick={() => setVersion(value => value + 1)}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.2 5.2 0 1 0 .2 3M13 2.5V6H9.5" /></svg>刷新</button>
         </div>
       </div>
-      <p className={css.help}>单位：人天，最小 0.5。同一天一个 Task 默认 1，两个各 0.5；已报工 Task 仍计入当日任务数。修改后写入实际工时并流转。</p>
+      <p className={css.help}>单位：人天，最小 0.5。同一天一个 Task 默认 1，两个各 0.5；已报工 Task 仍计入当日任务数。实际日期默认取当前计划日期，可修改；确认后写入实际工时并流转。</p>
       {suggestions.conflicts.length > 0 && <p className={css.notice} role="alert">{suggestions.conflicts.map(value => `${value.date} 有 ${value.itemKeys.length} 个 Task`).join('；')}。最小单位为 0.5，请取消部分选择或先调整排期。</p>}
       {selectedTasks.some(task => task.start < week || task.end > end) && <p className={css.notice}>跨周 Task 的建议工时仅统计本周；提交会覆盖整项 Task 的实际工时，请核对总工时及实际日期。</p>}
       {constraints.finishRange && <p className={css.help}>番茄允许的实际完成日期：{constraints.finishRange.join(' — ')}。</p>}
@@ -135,8 +134,8 @@ export function TaskReport({ request, onClose, onSaved, onNotify }: {
             <td><strong>{task.itemType === '跟踪任务' && <Tag tone={typeTone(task.itemType)}>跟踪任务</Tag>}{task.title}</strong><div className={css.itemLink}><span>{task.itemKey}</span><TomatoLinkButton itemKey={task.itemKey} disabled={busy} /></div><small>{task.start} — {task.end}{(task.start < week || task.end > end) && ' · 跨周'}</small>{result && <p className={result.outcome === 'success' || result.outcome === 'skipped' ? css.help : css.error}>{outcomeText[result.outcome]}{result.steps.length ? ` · ${result.steps.join('；')}` : ''}{result.error ? `：${result.error}` : ''}</p>}</td>
             <td>{task.status}</td><td>{task.days} / {task.actualDays ?? '—'}</td>
             <td><input type="number" min="0.5" step="0.5" aria-label={`${task.itemKey} 实际工时`} value={drafts[task.itemKey]?.days ?? suggestions.days[task.itemKey] ?? task.actualDays ?? ''} disabled={disabled || !selected.has(task.itemKey)} onChange={event => edit(task.itemKey, 'days', event.target.value)} /></td>
-            <td><input type="date" aria-label={`${task.itemKey} 实际开始`} value={drafts[task.itemKey]?.start ?? (task.actualStart || task.start)} disabled={disabled || !selected.has(task.itemKey)} onChange={event => edit(task.itemKey, 'start', event.target.value)} /></td>
-            <td><input type="date" aria-label={`${task.itemKey} 实际结束`} value={drafts[task.itemKey]?.end ?? (task.actualEnd || task.end)} disabled={disabled || !selected.has(task.itemKey)} onChange={event => edit(task.itemKey, 'end', event.target.value)} /></td>
+            <td><input type="date" aria-label={`${task.itemKey} 实际开始`} value={startFor(task)} disabled={disabled || !selected.has(task.itemKey)} onChange={event => edit(task.itemKey, 'start', event.target.value)} /></td>
+            <td><input type="date" aria-label={`${task.itemKey} 实际结束`} value={endFor(task)} disabled={disabled || !selected.has(task.itemKey)} onChange={event => edit(task.itemKey, 'end', event.target.value)} /></td>
           </tr>
         })}</tbody></table></div>}
     </div>

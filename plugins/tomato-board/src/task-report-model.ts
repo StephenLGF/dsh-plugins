@@ -20,3 +20,19 @@ export function suggestReportDays(tasks: Array<{ itemKey: string; start: string;
   }
   return { days, conflicts }
 }
+
+/** Completed/closed work keeps its recorded actual dates; drafts follow current plans. */
+export function isReportTerminal(status: string): boolean {
+  return ['工时核对', '工时核对中', '已完成', '已取消', '延期解决'].includes(status)
+}
+
+export function reportDates(
+  task: { status: string; start: string; end: string; actualStart: string; actualEnd: string },
+  draft: { start?: string; end?: string } = {},
+): { start: string; end: string } {
+  const recorded = isReportTerminal(task.status)
+  return {
+    start: draft.start ?? (recorded ? task.actualStart || task.start : task.start),
+    end: draft.end ?? (recorded ? task.actualEnd || task.end : task.end),
+  }
+}

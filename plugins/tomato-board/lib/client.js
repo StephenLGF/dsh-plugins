@@ -3209,16 +3209,26 @@ window.__ModuleLoader__.load({
 				conflicts
 			};
 		}
+		/** Completed/closed work keeps its recorded actual dates; drafts follow current plans. */
+		function isReportTerminal(status) {
+			return [
+				"工时核对",
+				"工时核对中",
+				"已完成",
+				"已取消",
+				"延期解决"
+			].includes(status);
+		}
+		function reportDates(task, draft = {}) {
+			const recorded = isReportTerminal(task.status);
+			return {
+				start: draft.start ?? (recorded ? task.actualStart || task.start : task.start),
+				end: draft.end ?? (recorded ? task.actualEnd || task.end : task.end)
+			};
+		}
 		//#endregion
 		//#region src/client/TaskReport.tsx
 		const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(/* @__PURE__ */ new Date());
-		const terminal = (status) => [
-			"工时核对",
-			"工时核对中",
-			"已完成",
-			"已取消",
-			"延期解决"
-		].includes(status);
 		const errorText$1 = (error) => error instanceof Error ? error.message : "报工失败";
 		const outcomeText = {
 			success: "报工成功",
@@ -3258,8 +3268,8 @@ window.__ModuleLoader__.load({
 				week
 			]);
 			const daysFor = (task) => Number(drafts[task.itemKey]?.days ?? suggestions.days[task.itemKey] ?? 0);
-			const startFor = (task) => drafts[task.itemKey]?.start ?? (task.actualStart || task.start);
-			const endFor = (task) => drafts[task.itemKey]?.end ?? (task.actualEnd || task.end);
+			const startFor = (task) => reportDates(task, drafts[task.itemKey]).start;
+			const endFor = (task) => reportDates(task, drafts[task.itemKey]).end;
 			const total = selectedTasks.reduce((sum, task) => sum + daysFor(task), 0);
 			const invalid = selectedTasks.some((task) => !Number.isFinite(daysFor(task)) || daysFor(task) <= 0 || !Number.isInteger(daysFor(task) * 2) || !startFor(task) || !endFor(task) || endFor(task) < startFor(task) || constraints.finishRange && (endFor(task) < constraints.finishRange[0] || endFor(task) > constraints.finishRange[1]) || constraints.daysMin != null && daysFor(task) < constraints.daysMin || constraints.daysMax != null && daysFor(task) > constraints.daysMax);
 			(0, react.useEffect)(() => {
@@ -3276,7 +3286,7 @@ window.__ModuleLoader__.load({
 					if (data.truncated) throw new Error("本周 Task 过多，未获取完整数据，请在番茄中报工");
 					setTasks(data.tasks);
 					setConstraints(limits);
-					setSelected(new Set(data.tasks.filter((task) => !terminal(task.status) && task.start >= week && task.end <= end).map((task) => task.itemKey)));
+					setSelected(new Set(data.tasks.filter((task) => !isReportTerminal(task.status) && task.start >= week && task.end <= end).map((task) => task.itemKey)));
 				}).catch((error) => {
 					if (!controller.signal.aborted) setError(errorText$1(error));
 				}).finally(() => {
@@ -3489,7 +3499,7 @@ window.__ModuleLoader__.load({
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 							className: worktime_module_css_default.help,
-							children: "单位：人天，最小 0.5。同一天一个 Task 默认 1，两个各 0.5；已报工 Task 仍计入当日任务数。修改后写入实际工时并流转。"
+							children: "单位：人天，最小 0.5。同一天一个 Task 默认 1，两个各 0.5；已报工 Task 仍计入当日任务数。实际日期默认取当前计划日期，可修改；确认后写入实际工时并流转。"
 						}),
 						suggestions.conflicts.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
 							className: worktime_module_css_default.notice,
@@ -3538,7 +3548,7 @@ window.__ModuleLoader__.load({
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", { children: "实际结束" })
 								] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: tasks.map((task) => {
 									const result = results[task.itemKey];
-									const disabled = busy || terminal(task.status) || uncertain || !!result;
+									const disabled = busy || isReportTerminal(task.status) || uncertain || !!result;
 									return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 											type: "checkbox",
@@ -3592,14 +3602,14 @@ window.__ModuleLoader__.load({
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 											type: "date",
 											"aria-label": `${task.itemKey} 实际开始`,
-											value: drafts[task.itemKey]?.start ?? (task.actualStart || task.start),
+											value: startFor(task),
 											disabled: disabled || !selected.has(task.itemKey),
 											onChange: (event) => edit(task.itemKey, "start", event.target.value)
 										}) }),
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 											type: "date",
 											"aria-label": `${task.itemKey} 实际结束`,
-											value: drafts[task.itemKey]?.end ?? (task.actualEnd || task.end),
+											value: endFor(task),
 											disabled: disabled || !selected.has(task.itemKey),
 											onChange: (event) => edit(task.itemKey, "end", event.target.value)
 										}) })
