@@ -1,0 +1,4 @@
+- insert:
+    - id: project-map
+      name: '@stephen1620/dsh-project-map'
+      config: {}

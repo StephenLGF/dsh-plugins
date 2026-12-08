@@ -1,0 +1,1 @@
+{"version":3,"file":"icons.js","sourceRoot":"","sources":["../../../src/client/icons.ts"],"names":[],"mappings":"AAAA,sDAAsD;AACtD,MAAM,CAAC,MAAM,KAAK,GAAG;IACnB,QAAQ,EAAE,6TAA6T;IACvU,eAAe,EAAE,wVAAwV;IACzW,MAAM,EAAE,yQAAyQ;IACjR,eAAe,EAAE,sUAAsU;IACvV,cAAc,EAAE,6bAA6b;IAC7c,kBAAkB,EAAE,6PAA6P;IACjR,MAAM,EAAE,8SAA8S;IACtT,eAAe,EAAE,oQAAoQ;IACrR,cAAc,EAAE,iQAAiQ;CACzQ,CAAA"}
