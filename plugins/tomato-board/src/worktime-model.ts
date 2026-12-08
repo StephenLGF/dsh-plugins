@@ -112,6 +112,8 @@ export interface WorktimeMetadata {
   teams: string[]
   costs: string[]
   categories: string[]
+  /** Iteration inherited from the parent requirement, empty when it has none. */
+  sprint: string
   suggestedTeam: string
   suggestedCost: string
   suggestionSource: string

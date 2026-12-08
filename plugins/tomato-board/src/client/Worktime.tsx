@@ -432,6 +432,8 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
   const [cost, setCost] = useState(units[0]?.cost || '')
   const [team, setTeam] = useState(units[0]?.team || '')
   const [category, setCategory] = useState(units[0]?.category || '')
+  const [testCategory, setTestCategory] = useState('')
+  const [categoryState, setCategoryState] = useState<{ categories: string[]; observed: string[]; testCategories: string[] } | null>(null)
   const [ranges, setRanges] = useState<RangeDraft[]>(() => units.map(unit => ({ key: unit.id, id: unit.id, revision: unit.revision, start: unit.start, end: unit.end, locked: unitHasCreatedTasks(unit, units) })))
   // Prefill unsent drafts only; confirmed Tasks are shown separately.
   const [drafts, setDrafts] = useState(() => Object.fromEntries(stages.map(stage => {
@@ -466,10 +468,28 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
       setUnits(snapshot.units); setArchivedUnits(snapshot.archivedUnits ?? []); savedUnits.current = snapshot.units
       setRanges(snapshot.units.map(unit => ({ key: unit.id, id: unit.id, revision: unit.revision, start: unit.start, end: unit.end, locked: unitHasCreatedTasks(unit, snapshot.units) })))
       setMeta(data); setCost(current => current || data.suggestedCost); setTeam(current => current || data.suggestedTeam)
-      setCategory(current => current || data.categories.find(value => /bug|BUG|Bug/u.test(title) ? /bug|BUG|Bug/u.test(value) : value === '软件开发') || data.categories[0] || '')
     }).catch(error => { if (!controller.signal.aborted) setError(errorText(error)) }).finally(() => { if (!controller.signal.aborted) setBusy(false) })
     return () => controller.abort()
   }, [itemKey, title])
+  // Task categories follow the selected cost attribution, so they are read from
+  // Tomato whenever that cost changes instead of using a fixed shortlist.
+  useEffect(() => {
+    if (!meta) return
+    const controller = new AbortController()
+    void api<{ categories: string[]; observed: string[]; testCategories: string[] }>(
+      `/categories?itemKey=${encodeURIComponent(itemKey)}&cost=${encodeURIComponent(cost)}`, undefined, controller.signal,
+    ).then(data => { if (!controller.signal.aborted) setCategoryState(data) })
+      .catch(() => { if (!controller.signal.aborted) setCategoryState(null) })
+    return () => controller.abort()
+  }, [itemKey, cost, meta])
+  const categoryChoices = useMemo(() => categoryState?.categories.length ? categoryState.categories : (meta?.categories ?? []), [categoryState, meta])
+  const testChoices = categoryState?.testCategories ?? []
+  // Keep the selection inside the cost's own list; an unavailable pair is never sent.
+  useEffect(() => {
+    if (!categoryChoices.length) return
+    setCategory(current => categoryChoices.includes(current) ? current : categoryChoices[0]!)
+  }, [categoryChoices])
+  useEffect(() => { if (category !== '测试任务') setTestCategory('') }, [category])
   const inputTasks = stages.filter(stage => Number(drafts[stage].days) > 0).map(stage => ({ stage, days: Number(drafts[stage].days), title: drafts[stage].title }))
   const createBlockReasons = [
     !rangeCount && '请添加时间段',
@@ -478,6 +498,7 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
     meta && !cost && '请选择工时成本归属',
     meta && !team && '请选择所属团队',
     meta && !category && '请选择任务分类',
+    meta && category === '测试任务' && testChoices.length > 0 && !testCategory && `请选择${t.testCategory}`,
     !inputTasks.length && '请至少填写一个阶段的人天',
     over && `${t.overAllocate}（${total} / ${count} 人天）`,
   ].filter((value): value is string => typeof value === 'string')
@@ -510,8 +531,8 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
     try {
       const claims = await persistRanges()
       if (over) throw new Error(`${t.overAllocate}：${total} > ${count} ${t.personDays}`)
-      const result = await api<{ unit: WorktimeUnit; units?: WorktimeUnit[]; error?: string }>('/create', { units: claims, cost, team, category, tasks: inputTasks })
-      if (result.error) { onSaved(); setError(result.error) } else { onSaved(t.createdMessage); onClose() }
+      const result = await api<{ unit: WorktimeUnit; units?: WorktimeUnit[]; error?: string; notice?: string }>('/create', { units: claims, cost, team, category, ...(testCategory ? { testCategory } : {}), tasks: inputTasks })
+      if (result.error) { onSaved(); setError(result.error) } else { onSaved(result.notice || t.createdMessage); onClose() }
     } catch (error) { setError(errorText(error)) } finally { setBusy(false) }
   }
   const renderSelect = (label: string, value: string, values: string[], change: (value: string) => void) => <label>{label}<select required value={value} disabled={busy} onChange={event => change(event.target.value)}><option value="">{t.placeholder}</option>{values.map(option => <option key={option}>{option}</option>)}</select></label>
@@ -532,7 +553,7 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
       </div>)}</div>
       <button type="button" className={css.addRange} disabled={busy} onClick={() => setRanges(current => [...current, { key: crypto.randomUUID(), start: '', end: '' }])}>{t.addRange}</button>
       {!meta && !error && <p role="status">{t.loading}</p>}
-      {meta && <><div className={css.twoColumns}><label>{t.project}<input readOnly value={meta.project} /></label><label>{t.owner}<input readOnly value={meta.assigneeName} /></label>{renderSelect(t.cost, cost, meta.costs, setCost)}{renderSelect(t.team, team, meta.teams, setTeam)}{renderSelect(t.category, category, meta.categories, setCategory)}</div><p className={css.help}>{meta.suggestionSource}</p></>}
+      {meta && <><div className={css.twoColumns}><label>{t.project}<input readOnly value={meta.project} /></label><label>{t.sprint}<input readOnly value={meta.sprint || t.sprintEmpty} /></label>{renderSelect(t.cost, cost, meta.costs, setCost)}{renderSelect(t.category, category, categoryChoices, setCategory)}{category === '测试任务' && renderSelect(t.testCategory, testCategory, testChoices, setTestCategory)}<label>{t.owner}<input readOnly value={meta.assigneeName} /></label>{renderSelect(t.team, team, meta.teams, setTeam)}</div><p className={css.help}>{meta.suggestionSource}</p></>}
       {hasCreated && <><div className={css.stageHeading}><h3>{t.createdAllocation}</h3><span>{createdDays} {t.personDays}</span></div>
         {createdTasks.map((task, i) => <div className={css.result} key={task.itemKey || i}><strong>{t.stageLabels[task.stage as Stage]} · {task.title}</strong><small>{task.start} — {task.end} · {task.days} {t.personDays} · {t.created}</small>{task.itemKey && <div className={css.itemLink}><span>{task.itemKey}</span><TomatoLinkButton itemKey={task.itemKey} /></div>}{task.skipped?.length ? <small>{t.skippedFields}：{task.skipped.join('、')}</small> : null}</div>)}
       </>}

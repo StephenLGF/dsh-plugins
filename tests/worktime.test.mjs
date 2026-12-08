@@ -35,11 +35,11 @@ test('resolves the CLI without depending on the developer machine PATH', async t
   assert.throws(() => resolveCliExecutable('missing-tomato-cli-test', '', home), /找不到/)
 })
 
-async function setup(t, { failSecond = false, failFirst = false, requiredActualFinish = false, failRead = false, failEdit = false, failEditAt = 0, storyOwner = 'owner1', projectLabel = '产品项目', sprint, dropSprint = false } = {}) {
+async function setup(t, { failSecond = false, failFirst = false, requiredActualFinish = false, failRead = false, failEdit = false, failEditAt = 0, storyOwner = 'owner1', projectLabel = '产品项目', sprint, dropSprint = false, rejectCosts = [], templates = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'tomato-worktime-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const db = join(dir, 'cli.json')
-  await writeFile(db, JSON.stringify({ created: [], failSecond, failFirst, failRead, failEdit, failEditAt }))
+  await writeFile(db, JSON.stringify({ created: [], failSecond, failFirst, failRead, failEdit, failEditAt, rejectCosts, templates }))
   const executable = join(dir, 'gitee')
   await writeFile(executable, `#!${process.execPath}
 import fs from 'node:fs';
@@ -48,10 +48,10 @@ const field=(key,name,opts,required=true)=>({key,name,required,data:{customData:
 const story={key:'Story-1',objectId:'story1',name:'高级仪表盘支持订阅',itemType:{name:'Story'},workspace:{key:'Report',name:'Insight'},values:{sprint:${JSON.stringify(sprint) ?? 'undefined'},view_project:['产品项目'],assignee:[{objectId:${JSON.stringify(storyOwner)},username:'owner',nickname:'负责人',label:'负责人(owner)'}]}};
 let result={};
 if(args[1]==='user') result={userId:'owner1',username:'owner',nickname:'负责人'};
-else if(args[1]==='field') result=[field('view_project','所属项目',['产品项目']),field('Dropdown2','工时成本归属',['主线产品']),field('suoshutuandui','所属团队',['Insight团队']),field('Dropdown_task','任务分类',['软件开发','修复BUG']),field('assignee','负责人',[]),field('qiwangwanchengriqi','计划完成时间',[]),{key:'ActualFinishTime',name:'实际完成时间',required:${requiredActualFinish},property:{range:[1792080000000,1792684800000]}}];
-else if(args[2]==='search') result=arg('--iql').includes('ancestors in')?{count:state.created.length,items:state.created}:{count:1,items:[{key:'Task-old',values:{Dropdown2:['主线产品'],suoshutuandui:['Insight团队']}}]};
+else if(args[1]==='field') result=[field('view_project','所属项目',['产品项目']),field('Dropdown2','工时成本归属',['主线产品','售后']),field('suoshutuandui','所属团队',['Insight团队']),field('Dropdown_task','任务分类',['软件开发','修复BUG','售后支持','事物任务']),field('assignee','负责人',[]),field('qiwangwanchengriqi','计划完成时间',[]),{key:'ActualFinishTime',name:'实际完成时间',required:${requiredActualFinish},property:{range:[1792080000000,1792684800000]}}];
+else if(args[2]==='search') { const iql=arg('--iql'); const byCost=(iql.match(/Dropdown2 = "([^"]*)"/)||[])[1]; result=iql.includes('ancestors in')?{count:state.created.length,items:state.created}:iql.includes('view_project =')&&Array.isArray(state.templates)?{count:state.templates.length,items:state.templates.filter(item=>!byCost||(item.values&&item.values.Dropdown2&&item.values.Dropdown2[0])===byCost)}:{count:1,items:[{key:'Task-old',values:{Dropdown2:['主线产品'],suoshutuandui:['Insight团队']}}]}; }
 else if(args[2]==='view') { if(args[3]!=='Story-1'&&state.failRead){state.failRead=false;fs.writeFileSync(db,JSON.stringify(state));process.exit(2)} result=args[3]==='Story-1'?story:state.created.find(x=>x.key===args[3]); if(args[3]!=='Story-1'&&result?.values.sprint)result={...result,values:{...result.values,sprint:result.values.sprint.map(id=>({objectId:id,value:id,label:'迭代名称'}))}}; }
-else if(args[2]==='create') { state.attempts=(state.attempts||0)+1; fs.writeFileSync(db,JSON.stringify(state)); if(state.failFirst&&state.attempts===1)process.exit(2); if(state.failSecond&&state.created.length===1)process.exit(2); const item={key:'Task-'+(state.created.length+1),itemType:{name:'Task'},name:arg('--title'),ancestors:[{objectId:'story1'}],values:JSON.parse(arg('--values'))};if(item.values.sprint&&(!Array.isArray(item.values.sprint)||item.values.sprint.some(id=>typeof id!=='string'))){console.error('迭代数据格式错误');process.exit(2)}if(${dropSprint})delete item.values.sprint;state.created.push(item);fs.writeFileSync(db,JSON.stringify(state));result={itemKey:item.key}; }
+else if(args[2]==='create') { state.attempts=(state.attempts||0)+1; fs.writeFileSync(db,JSON.stringify(state)); if(state.failFirst&&state.attempts===1)process.exit(2); const draft=JSON.parse(arg('--values')); if(Array.isArray(state.rejectCosts)&&state.rejectCosts.includes(draft.Dropdown2&&draft.Dropdown2[0])){console.error('Error: [工时成本归属] 数据不符合级联条件');process.exit(2)} if(state.failSecond&&state.created.length===1)process.exit(2); const item={key:'Task-'+(state.created.length+1),itemType:{name:'Task'},name:arg('--title'),ancestors:[{objectId:'story1'}],values:draft};if(item.values.sprint&&(!Array.isArray(item.values.sprint)||item.values.sprint.some(id=>typeof id!=='string'))){console.error('迭代数据格式错误');process.exit(2)}if(${dropSprint})delete item.values.sprint;state.created.push(item);fs.writeFileSync(db,JSON.stringify(state));result={itemKey:item.key}; }
 else if(args[2]==='edit') { state.edits=(state.edits||0)+1;fs.writeFileSync(db,JSON.stringify(state));if(state.failEdit||state.failEditAt===state.edits)process.exit(2);const item=state.created.find(x=>x.key===args[3]);Object.assign(item.values,JSON.parse(arg('--values')));fs.writeFileSync(db,JSON.stringify(state));result={success:true}; }
 else if(args[2]==='delete') { state.deleted=[...(state.deleted||[]),args[3]];state.created=state.created.filter(x=>x.key!==args[3]);fs.writeFileSync(db,JSON.stringify(state));result={success:true}; }
 else process.exit(3);
@@ -319,6 +319,53 @@ test('Task actions reject requirements, stale dates, missing deletion confirmati
   await writeFile(db, JSON.stringify(state))
   assert.equal((await request('/api/tomato-board/worktime/task', input)).status, 400)
   assert.equal(JSON.parse(await readFile(db, 'utf8')).created.length, 2)
+})
+
+test('a failed move no longer blocks deleting that Task once Tomato still has the old dates', async t => {
+  const { request, dataFile, db } = await setup(t)
+  await request('/api/tomato-board/worktime/unit', unit)
+  await request('/api/tomato-board/worktime/create', create(1))
+  const saved = JSON.parse(await readFile(dataFile, 'utf8'))
+  const task = saved.units[0].tasks[0]
+  saved.taskOperations = [{ itemKey: task.itemKey, action: 'move', start: '2026-12-21', end: '2026-12-22', startedAt: new Date().toISOString() }]
+  await writeFile(dataFile, JSON.stringify(saved))
+  const removed = await request('/api/tomato-board/worktime/task', { itemKey: task.itemKey, action: 'delete', confirm: true, expectedStart: task.start, expectedEnd: task.end })
+  assert.equal(removed.status, 200, removed.body.error)
+  const persisted = JSON.parse(await readFile(dataFile, 'utf8'))
+  assert.equal(persisted.taskOperations.length, 0)
+  assert.equal(persisted.units[0].tasks.some(value => value.itemKey === task.itemKey), false)
+  assert.deepEqual(JSON.parse(await readFile(db, 'utf8')).deleted, [task.itemKey])
+})
+
+test('a project that rejects the selected cost retries a cascade pair already used by that project', async t => {
+  const { request, db } = await setup(t, {
+    rejectCosts: ['主线产品'],
+    templates: [{ key: 'Task-template', values: { Dropdown2: ['售后'], Dropdown_task: ['软件开发'] } }],
+  })
+  await request('/api/tomato-board/worktime/unit', unit)
+  const result = await request('/api/tomato-board/worktime/create', create(1))
+  assert.equal(result.status, 200, result.body.error)
+  assert.match(result.body.notice, /售后/)
+  const remote = JSON.parse(await readFile(db, 'utf8'))
+  assert.ok(remote.created.length >= 1)
+  assert.deepEqual(remote.created[0].values.Dropdown2, ['售后'])
+  assert.deepEqual(remote.created[0].values.Dropdown_task, ['软件开发'])
+})
+
+test('Task categories are read per cost attribution instead of a fixed local shortlist', async t => {
+  const { request } = await setup(t, {
+    templates: [
+      { key: 'Task-a', values: { Dropdown2: ['售后'], Dropdown_task: ['售后支持'] } },
+      { key: 'Task-b', values: { Dropdown2: ['售后'], Dropdown_task: ['事物任务'] } },
+      { key: 'Task-c', values: { Dropdown2: ['主线产品'], Dropdown_task: ['软件开发'] } },
+    ],
+  })
+  const service = await request('/api/tomato-board/worktime/categories?itemKey=Story-1&cost=' + encodeURIComponent('售后'))
+  assert.equal(service.status, 200, service.body.error)
+  assert.deepEqual(service.body.categories, ['售后支持', '事物任务'])
+  assert.deepEqual(service.body.observed, ['售后支持', '事物任务'])
+  const dev = await request('/api/tomato-board/worktime/categories?itemKey=Story-1&cost=' + encodeURIComponent('主线产品'))
+  assert.deepEqual(dev.body.categories, ['软件开发'])
 })
 
 test('an uncertain remote Task edit retains its journal and refuses an automatic repeated write', async t => {
@@ -702,6 +749,8 @@ const inheritedSprint = [{ label: 'Team-2026-1120', name: 'Team-2026-1120', lock
 test('new Tasks convert parent iteration objects to ID arrays and verify normalized readback', async t => {
   const { request, db } = await setup(t, { sprint: inheritedSprint })
   await request('/api/tomato-board/worktime/unit', unit)
+  const meta = await request('/api/tomato-board/worktime/metadata?itemKey=Story-1')
+  assert.equal(meta.body.sprint, 'Team-2026-1120')
   const result = await request('/api/tomato-board/worktime/create', create(1))
   assert.equal(result.body.error, undefined)
   const remote = JSON.parse(await readFile(db, 'utf8'))

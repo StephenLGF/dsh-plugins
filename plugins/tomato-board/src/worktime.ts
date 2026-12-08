@@ -96,20 +96,63 @@ async function storyContext(run: Dependencies['run'], itemKey: string) {
   return { story, fields, workspace, project, assignees }
 }
 
-async function metadata(run: Dependencies['run'], itemKey: string) {
+/** One Task create screen: the dropdown options come from Tomato, never from local constants. */
+async function taskScreen(run: Dependencies['run'], itemKey: string) {
   const context = await storyContext(run, itemKey)
+  const rawFields = await run(['team', 'field', 'workspace', '--workspace', context.workspace, '--item-type', 'Task', '--fields', 'data,property'])
+  const definitions = list(rawFields).map(record)
+  if (!definitions.length) throw new Error('无法读取 Task 创建字段')
+  const options = (key: string) => {
+    const field = definitions.find(value => value.key === key)
+    return list(record(field?.data).customData ?? record(field?.schema).options).map(record).map(option => ({ label: text(option.label), value: text(option.value) }))
+  }
+  return { context, definitions, options }
+}
+
+/** Tomato retires an option by renaming it, so the label itself marks it unusable. */
+const retiredOption = (label: string) => /不要选|废弃/u.test(label)
+
+/**
+ * Category options for one cost attribution. Tomato exposes no cascade-config API,
+ * so the pairs this project already uses are read back from its own Tasks: a cost
+ * that only ever ran with 售后支持 must not offer 软件开发.
+ */
+async function categoriesFor(run: Dependencies['run'], itemKey: string, cost: string) {
+  const { context, options } = await taskScreen(run, itemKey)
+  const all = options('Dropdown_task').filter(option => !retiredOption(option.label))
+  const labelOf = new Map(all.map(option => [option.value, option.label]))
+  const seen = new Map<string, number>()
+  try {
+    const filter = cost ? ` and Dropdown2 = ${JSON.stringify(cost)}` : ''
+    const payload = record(await run(['team', 'item', 'search', '--iql', `类型 = Task and view_project = ${JSON.stringify(context.project)}${filter} order by 创建时间 desc`,
+      '--size', '50', '--fields', 'key,Dropdown2,Dropdown_task']))
+    for (const raw of list(payload.items)) {
+      const stored = text(fieldValues(raw).Dropdown_task)
+      if (!stored) continue
+      const label = labelOf.get(stored) || stored
+      if (retiredOption(label)) continue
+      seen.set(label, (seen.get(label) ?? 0) + 1)
+    }
+  } catch {
+    // History is a hint for ordering; an unreadable search must not block the form.
+  }
+  const observed = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([label]) => label)
+  return {
+    cost,
+    observed,
+    // Proven pairs win: hiding an unproven category avoids a rejected create.
+    categories: observed.length ? observed : all.map(option => option.label),
+    testCategories: options('Dropdown_test').map(option => option.label),
+  }
+}
+
+async function metadata(run: Dependencies['run'], itemKey: string) {
+  const { context, definitions, options } = await taskScreen(run, itemKey)
   const { project, workspace, fields } = context
   const current = record(await run(['team', 'user', 'current']))
   const currentId = text(current.userId ?? current.objectId)
   if (!currentId) throw new Error('无法确定当前登录用户，不能分配 Task')
   const taskAssignees = [{ ...current, objectId: currentId }]
-  const rawFields = await run(['team', 'field', 'workspace', '--workspace', workspace, '--item-type', 'Task', '--fields', 'data,property'])
-  const definitions = list(rawFields).map(record)
-  if (!definitions.length) throw new Error('无法读取 Task 创建字段')
-  const options = (key: string) => {
-    const field = definitions.find(field => field.key === key)
-    return list(record(field?.data).customData ?? record(field?.schema).options).map(record).map(option => ({ label: text(option.label), value: text(option.value) }))
-  }
   const iql = `所属空间 = ${JSON.stringify(text(record(context.story.workspace).name))} and 类型 = Task and view_project = ${JSON.stringify(project)} order by 创建时间 desc`
   const recent = record(await run(['team', 'item', 'search', '--iql', iql, '--size', '10', '--fields', 'key,Dropdown2,suoshutuandui']))
   const recentValues = list(recent.items).map(fieldValues)
@@ -119,7 +162,8 @@ async function metadata(run: Dependencies['run'], itemKey: string) {
     project: options('view_project').find(option => option.value === project)?.label || project,
     assignee: currentId, assigneeName: text(current.nickname) || text(current.username) || currentId,
     teams: options('suoshutuandui').map(option => option.label), costs: options('Dropdown2').map(option => option.label),
-    categories: options('Dropdown_task').map(option => option.label).filter(value => ['软件开发', '修复BUG', 'bug修复', 'Bug修复'].includes(value)),
+    categories: options('Dropdown_task').map(option => option.label).filter(label => !retiredOption(label)),
+    sprint: text(fields.sprint),
     suggestedTeam: text(fields.suoshutuandui) || unanimous('suoshutuandui'), suggestedCost: text(fields.Dropdown2) || unanimous('Dropdown2'),
     suggestionSource: recentValues.length ? 'Task 由当前登录用户负责；其余字段继承需求，空值参考同项目近期 Task' : 'Task 由当前登录用户负责；其余字段继承需求，缺失项请手动选择',
     actualRange: range.length === 2 ? range : null,
@@ -127,6 +171,15 @@ async function metadata(run: Dependencies['run'], itemKey: string) {
   return { context, taskAssignees, definitions, options, data }
 }
 
+
+/** Keep the API sentence. A rejected command is a definite failure; a bare process failure is not. */
+function cliDetail(error: unknown): string {
+  const message = error instanceof Error ? error.message : '操作失败'
+  return message.match(/Error:[^\n]*/u)?.[0] ?? message
+}
+function commandRejected(error: unknown): boolean {
+  return /Error:|字段必填|数据不符合|数据格式错误|请检查输入参数/u.test(error instanceof Error ? error.message : '')
+}
 
 /** Gitee Team user fields take label/nickname/username/value objects, never LeanCloud pointers. */
 function userValue(user: RecordValue): RecordValue {
@@ -293,6 +346,13 @@ export function registerWorktime(ctx: Context, deps: Dependencies): void {
     return { ...store, units: [], archivedUnits: [], creationHistory: undefined }
   })
   route('/api/tomato-board/worktime/metadata', 'GET', async (_, query) => (await metadata(deps.run, query.get('itemKey') ?? '')).data)
+  // The Task-category list belongs to the selected cost attribution, so it is
+  // read from Tomato instead of a fixed local shortlist.
+  route('/api/tomato-board/worktime/categories', 'GET', async (_, query) => {
+    const itemKey = query.get('itemKey') ?? ''
+    if (!keyPattern.test(itemKey)) throw new Error('无效的需求编号')
+    return categoriesFor(deps.run, itemKey, (query.get('cost') ?? '').trim())
+  })
   route('/api/tomato-board/worktime/ranges', 'POST', async request => {
     const input = await body(request)
     const itemKey = String(input.itemKey ?? '')
@@ -412,7 +472,33 @@ export function registerWorktime(ctx: Context, deps: Dependencies): void {
     if (input.action === 'move') datesBetween(start, end)
     return serial(async () => {
       const store = await load()
-      if (store.taskOperations?.some(operation => operation.itemKey === itemKey)) throw new Error('该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交')
+      const pending = store.taskOperations?.find(operation => operation.itemKey === itemKey)
+      // The same write stays blocked: its outcome may be unknown. A different action
+      // can proceed once a live read proves the previous write did not land.
+      if (pending && pending.action === input.action && (input.action !== 'move' || (pending.start === start && pending.end === end))) throw new Error('该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交')
+      if (pending) {
+        let remote: RecordValue | null
+        try { remote = record(await deps.run(['team', 'item', 'view', itemKey])) } catch (error) {
+          const message = error instanceof Error ? error.message : ''
+          if (!/未找到|不存在|Not Found|not found/u.test(message)) throw new Error('该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交')
+          remote = null
+        }
+        const values = fieldValues(remote)
+        const landed = pending.action === 'delete' ? !remote
+          : Boolean(pending.start && pending.end && localDate(values.DateSDate) === pending.start && localDate(values.qiwangwanchengriqi) === pending.end)
+        if (!remote && pending.action !== 'delete') throw new Error('该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交')
+        if (!landed && pending.action === 'move' && (!localDate(values.DateSDate) || !localDate(values.qiwangwanchengriqi))) throw new Error('该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交')
+        const localPending = [...store.units, ...(store.archivedUnits ?? [])].flatMap(unit => unit.tasks.map(task => ({ unit, task }))).filter(value => value.task.itemKey === itemKey)
+        if (landed && pending.action === 'delete') {
+          for (const { unit, task } of localPending) unit.tasks = unit.tasks.filter(value => value !== task)
+        } else if (landed && pending.start && pending.end) {
+          for (const { task } of localPending) { task.start = pending.start; task.end = pending.end; delete task.allocationSlots }
+        }
+        if (landed) for (const { unit } of localPending) { unit.revision += 1; unit.updatedAt = new Date().toISOString() }
+        store.taskOperations = (store.taskOperations ?? []).filter(operation => operation !== pending)
+        await save(store)
+        if (landed && pending.action === 'delete' && input.action === 'delete') return { itemKey, action: input.action, start, end }
+      }
       if (store.groupOperations?.some(operation => operation.tasks.some(task => task.itemKey === itemKey))) throw new Error('所属需求上次移动结果待核对，请先核对番茄')
       const user = record(await deps.run(['team', 'user', 'current']))
       await ownedTask(itemKey, String(input.expectedStart), String(input.expectedEnd), user)
@@ -436,8 +522,13 @@ export function registerWorktime(ctx: Context, deps: Dependencies): void {
         deps.invalidate()
         return { itemKey, action: input.action, start, end }
       } catch (error) {
-        // Keep the pre-write journal when the remote outcome cannot be established.
-        throw new Error(`Task 同步结果待核对，请刷新并在番茄确认：${error instanceof Error ? error.message : '操作失败'}`)
+        // A rejected command did not change Tomato. Only an outcome that cannot be read stays journaled.
+        if (commandRejected(error)) {
+          store.taskOperations = (store.taskOperations ?? []).filter(value => value !== operation)
+          await save(store)
+          throw new Error(cliDetail(error))
+        }
+        throw new Error(`Task 同步结果待核对，请刷新并在番茄确认：${cliDetail(error)}`)
       }
     })
   })
@@ -471,7 +562,7 @@ export function registerWorktime(ctx: Context, deps: Dependencies): void {
       freezeAllocations(store, first.itemKey)
       const tasks = allocateGroupTasks(dates, drafts, existing, unitDates([...group, ...(store.archivedUnits ?? []).filter(unit => unit.itemKey === first.itemKey)]))
       const meta = await metadata(deps.run, first.itemKey)
-      const { options, data, context, taskAssignees, definitions } = meta
+      const { options, context, taskAssignees, definitions } = meta
       const optionValue = (key: string, label: unknown) => {
         const match = options(key).find(option => option.label === label)
         if (!match) throw new Error(`请选择有效的 ${key}`)
@@ -481,9 +572,9 @@ export function registerWorktime(ctx: Context, deps: Dependencies): void {
         view_project: [context.project], Dropdown2: optionValue('Dropdown2', input.cost), suoshutuandui: optionValue('suoshutuandui', input.team),
         Dropdown_task: optionValue('Dropdown_task', input.category),
         assignee: taskAssignees.map(userValue),
+        ...(String(input.testCategory ?? '').trim() ? { Dropdown_test: optionValue('Dropdown_test', String(input.testCategory).trim()) } : {}),
         ...(sprintIds(context.fields.sprint).length ? { sprint: sprintIds(context.fields.sprint) } : {}),
       }
-      if (!data.categories.includes(String(input.category))) throw new Error('任务分类仅支持软件开发或修复BUG')
       // The plan dates and workload are the point of the record, so they may never
       // be dropped. Every other field is optional: when the create screen only
       // accepts a narrower range (for example the actual finish date of the
@@ -530,11 +621,69 @@ export function registerWorktime(ctx: Context, deps: Dependencies): void {
         unit.revision += 1; unit.updatedAt = new Date().toISOString()
       }
       await save(store)
+      let templates: Array<{ cost: string; category: string; test: string }> = []
+      try {
+        const recent = record(await deps.run(['team', 'item', 'search', '--iql', `类型 = Task and view_project = ${JSON.stringify(text(common.view_project))} order by 创建时间 desc`,
+          '--size', '30', '--fields', 'key,Dropdown2,Dropdown_task,Dropdown_test']))
+        const seen = new Set<string>()
+        for (const raw of list(recent.items)) {
+          const value = fieldValues(raw)
+          const cost = text(value.Dropdown2); const category = text(value.Dropdown_task)
+          const id = `${cost}\0${category}`
+          if (!cost || !category || seen.has(id)) continue
+          seen.add(id)
+          templates.push({ cost, category, test: text(value.Dropdown_test) })
+        }
+      } catch { templates = [] }
+      let chosen: { cost: string; category: string; test: string } | null = null
+      const notices: string[] = []
+      const cascadeCandidates = (values: RecordValue): RecordValue[] => {
+        const requestedCost = text(values.Dropdown2); const requestedCategory = text(values.Dropdown_task)
+        const attempts: RecordValue[] = []
+        const push = (cost: string, category: string, test = '') => {
+          if (!cost || !category || attempts.length >= 4 || attempts.some(item => text(item.Dropdown2) === cost && text(item.Dropdown_task) === category)) return
+          const costOption = options('Dropdown2').find(option => option.label === cost || option.value === cost)
+          const categoryOption = options('Dropdown_task').find(option => option.label === category || option.value === category)
+          const next: RecordValue = { ...values, Dropdown2: [costOption?.value || cost], Dropdown_task: [categoryOption?.value || category] }
+          if (test) next.Dropdown_test = [test]
+          else delete next.Dropdown_test
+          attempts.push(next)
+        }
+        if (chosen) push(chosen.cost, chosen.category, chosen.test)
+        else push(requestedCost, requestedCategory)
+        for (const template of templates) if (template.category === requestedCategory) push(template.cost, template.category, template.test)
+        const rank = (category: string) => { const index = ['软件开发', '修复BUG', '售后支持', '事物任务', '事务任务', '项目管理'].indexOf(category); return index < 0 ? 99 : index }
+        const fallbacks = [...templates.filter(template => rank(template.category) < 99),
+          { cost: '售后', category: '售后支持', test: '' }, { cost: '售后', category: '事物任务', test: '' }, { cost: '交付', category: '软件开发', test: '' }, { cost: '主线产品', category: '软件开发', test: '' }]
+        for (const template of fallbacks.sort((a, b) => rank(a.category) - rank(b.category))) push(template.cost, template.category, template.test)
+        return attempts.length ? attempts : [values]
+      }
       for (const { task, values, skipped } of prepared) {
         task.status = 'creating'
         await save(store)
         try {
-          const created = record(await deps.run(['team', 'item', 'create', '--workspace', context.workspace, '--item-type', 'Task', '--parent', first.itemKey, '--title', task.title, '--values', JSON.stringify(values)]))
+          let created: RecordValue | undefined
+          let used = values
+          let lastError: unknown
+          for (const candidate of cascadeCandidates(values)) {
+            try {
+              created = record(await deps.run(['team', 'item', 'create', '--workspace', context.workspace, '--item-type', 'Task', '--parent', first.itemKey, '--title', task.title, '--values', JSON.stringify(candidate)]))
+              used = candidate
+              lastError = undefined
+              break
+            } catch (error) {
+              lastError = error
+              if (!/数据不符合级联条件|字段必填/u.test(error instanceof Error ? error.message : '')) break
+            }
+          }
+          if (!created) throw lastError instanceof Error ? lastError : new Error('创建失败')
+          if (text(used.Dropdown2) !== text(values.Dropdown2) || text(used.Dropdown_task) !== text(values.Dropdown_task)) {
+            chosen = { cost: text(used.Dropdown2), category: text(used.Dropdown_task), test: text(used.Dropdown_test) }
+            for (const unit of batch) { unit.cost = chosen.cost; unit.category = chosen.category }
+            const notice = `该项目不接受「${text(values.Dropdown2)} / ${text(values.Dropdown_task)}」，已改用「${chosen.cost} / ${chosen.category}」`
+            if (!notices.includes(notice)) notices.push(notice)
+          }
+          Object.assign(values, used)
           const key = text(created.itemKey ?? created.key ?? record(created.result).itemKey)
           if (!keyPattern.test(key)) throw new Error('创建返回缺少事项编号，结果待核对')
           task.itemKey = key
@@ -571,14 +720,14 @@ export function registerWorktime(ctx: Context, deps: Dependencies): void {
           if (owners.length !== taskAssignees.length || !taskAssignees.every(user => owners.includes(text(user.objectId)))) throw new Error('Task 负责人回读校验失败')
           task.status = 'created'
         } catch (error) {
-          task.status = 'uncertain'; task.error = error instanceof Error ? error.message : '创建结果待核对'
+          task.status = 'uncertain'; task.error = cliDetail(error)
           await save(store)
           return { unit: first, units: group, error: `已保留创建记录，请核对后处理：${task.error}` }
         }
         await save(store)
       }
       deps.invalidate()
-      return { unit: first, units: group }
+      return { unit: first, units: group, ...(notices.length ? { notice: notices.join('；') } : {}) }
     })
   })
   route('/api/tomato-board/worktime/history', 'GET', async (_, query) => {

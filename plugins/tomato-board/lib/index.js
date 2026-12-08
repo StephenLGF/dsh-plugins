@@ -1643,8 +1643,77 @@ async function storyContext(run, itemKey) {
 		assignees
 	};
 }
-async function metadata(run, itemKey) {
+/** One Task create screen: the dropdown options come from Tomato, never from local constants. */
+async function taskScreen(run, itemKey) {
 	const context = await storyContext(run, itemKey);
+	const definitions = list(await run([
+		"team",
+		"field",
+		"workspace",
+		"--workspace",
+		context.workspace,
+		"--item-type",
+		"Task",
+		"--fields",
+		"data,property"
+	])).map(record);
+	if (!definitions.length) throw new Error("无法读取 Task 创建字段");
+	const options = (key) => {
+		const field = definitions.find((value) => value.key === key);
+		return list(record(field?.data).customData ?? record(field?.schema).options).map(record).map((option) => ({
+			label: text(option.label),
+			value: text(option.value)
+		}));
+	};
+	return {
+		context,
+		definitions,
+		options
+	};
+}
+/** Tomato retires an option by renaming it, so the label itself marks it unusable. */
+const retiredOption = (label) => /不要选|废弃/u.test(label);
+/**
+* Category options for one cost attribution. Tomato exposes no cascade-config API,
+* so the pairs this project already uses are read back from its own Tasks: a cost
+* that only ever ran with 售后支持 must not offer 软件开发.
+*/
+async function categoriesFor(run, itemKey, cost) {
+	const { context, options } = await taskScreen(run, itemKey);
+	const all = options("Dropdown_task").filter((option) => !retiredOption(option.label));
+	const labelOf = new Map(all.map((option) => [option.value, option.label]));
+	const seen = /* @__PURE__ */ new Map();
+	try {
+		const filter = cost ? ` and Dropdown2 = ${JSON.stringify(cost)}` : "";
+		const payload = record(await run([
+			"team",
+			"item",
+			"search",
+			"--iql",
+			`类型 = Task and view_project = ${JSON.stringify(context.project)}${filter} order by 创建时间 desc`,
+			"--size",
+			"50",
+			"--fields",
+			"key,Dropdown2,Dropdown_task"
+		]));
+		for (const raw of list(payload.items)) {
+			const stored = text(fieldValues(raw).Dropdown_task);
+			if (!stored) continue;
+			const label = labelOf.get(stored) || stored;
+			if (retiredOption(label)) continue;
+			seen.set(label, (seen.get(label) ?? 0) + 1);
+		}
+	} catch {}
+	const observed = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([label]) => label);
+	return {
+		cost,
+		observed,
+		categories: observed.length ? observed : all.map((option) => option.label),
+		testCategories: options("Dropdown_test").map((option) => option.label)
+	};
+}
+async function metadata(run, itemKey) {
+	const { context, definitions, options } = await taskScreen(run, itemKey);
 	const { project, workspace, fields } = context;
 	const current = record(await run([
 		"team",
@@ -1657,25 +1726,6 @@ async function metadata(run, itemKey) {
 		...current,
 		objectId: currentId
 	}];
-	const definitions = list(await run([
-		"team",
-		"field",
-		"workspace",
-		"--workspace",
-		workspace,
-		"--item-type",
-		"Task",
-		"--fields",
-		"data,property"
-	])).map(record);
-	if (!definitions.length) throw new Error("无法读取 Task 创建字段");
-	const options = (key) => {
-		const field = definitions.find((field) => field.key === key);
-		return list(record(field?.data).customData ?? record(field?.schema).options).map(record).map((option) => ({
-			label: text(option.label),
-			value: text(option.value)
-		}));
-	};
 	const recentValues = list(record(await run([
 		"team",
 		"item",
@@ -1703,18 +1753,22 @@ async function metadata(run, itemKey) {
 			assigneeName: text(current.nickname) || text(current.username) || currentId,
 			teams: options("suoshutuandui").map((option) => option.label),
 			costs: options("Dropdown2").map((option) => option.label),
-			categories: options("Dropdown_task").map((option) => option.label).filter((value) => [
-				"软件开发",
-				"修复BUG",
-				"bug修复",
-				"Bug修复"
-			].includes(value)),
+			categories: options("Dropdown_task").map((option) => option.label).filter((label) => !retiredOption(label)),
+			sprint: text(fields.sprint),
 			suggestedTeam: text(fields.suoshutuandui) || unanimous("suoshutuandui"),
 			suggestedCost: text(fields.Dropdown2) || unanimous("Dropdown2"),
 			suggestionSource: recentValues.length ? "Task 由当前登录用户负责；其余字段继承需求，空值参考同项目近期 Task" : "Task 由当前登录用户负责；其余字段继承需求，缺失项请手动选择",
 			actualRange: range.length === 2 ? range : null
 		}
 	};
+}
+/** Keep the API sentence. A rejected command is a definite failure; a bare process failure is not. */
+function cliDetail(error) {
+	const message = error instanceof Error ? error.message : "操作失败";
+	return message.match(/Error:[^\n]*/u)?.[0] ?? message;
+}
+function commandRejected(error) {
+	return /Error:|字段必填|数据不符合|数据格式错误|请检查输入参数/u.test(error instanceof Error ? error.message : "");
 }
 /** Gitee Team user fields take label/nickname/username/value objects, never LeanCloud pointers. */
 function userValue(user) {
@@ -1978,6 +2032,11 @@ function registerWorktime(ctx, deps) {
 		};
 	});
 	route("/api/tomato-board/worktime/metadata", "GET", async (_, query) => (await metadata(deps.run, query.get("itemKey") ?? "")).data);
+	route("/api/tomato-board/worktime/categories", "GET", async (_, query) => {
+		const itemKey = query.get("itemKey") ?? "";
+		if (!keyPattern.test(itemKey)) throw new Error("无效的需求编号");
+		return categoriesFor(deps.run, itemKey, (query.get("cost") ?? "").trim());
+	});
 	route("/api/tomato-board/worktime/ranges", "POST", async (request) => {
 		const input = await body(request);
 		const itemKey = String(input.itemKey ?? "");
@@ -2148,7 +2207,49 @@ function registerWorktime(ctx, deps) {
 		if (input.action === "move") datesBetween(start, end);
 		return serial(async () => {
 			const store = await load();
-			if (store.taskOperations?.some((operation) => operation.itemKey === itemKey)) throw new Error("该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交");
+			const pending = store.taskOperations?.find((operation) => operation.itemKey === itemKey);
+			if (pending && pending.action === input.action && (input.action !== "move" || pending.start === start && pending.end === end)) throw new Error("该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交");
+			if (pending) {
+				let remote;
+				try {
+					remote = record(await deps.run([
+						"team",
+						"item",
+						"view",
+						itemKey
+					]));
+				} catch (error) {
+					const message = error instanceof Error ? error.message : "";
+					if (!/未找到|不存在|Not Found|not found/u.test(message)) throw new Error("该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交");
+					remote = null;
+				}
+				const values = fieldValues(remote);
+				const landed = pending.action === "delete" ? !remote : Boolean(pending.start && pending.end && localDate(values.DateSDate) === pending.start && localDate(values.qiwangwanchengriqi) === pending.end);
+				if (!remote && pending.action !== "delete") throw new Error("该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交");
+				if (!landed && pending.action === "move" && (!localDate(values.DateSDate) || !localDate(values.qiwangwanchengriqi))) throw new Error("该 Task 上次同步结果待核对，请先在番茄确认，不能重复提交");
+				const localPending = [...store.units, ...store.archivedUnits ?? []].flatMap((unit) => unit.tasks.map((task) => ({
+					unit,
+					task
+				}))).filter((value) => value.task.itemKey === itemKey);
+				if (landed && pending.action === "delete") for (const { unit, task } of localPending) unit.tasks = unit.tasks.filter((value) => value !== task);
+				else if (landed && pending.start && pending.end) for (const { task } of localPending) {
+					task.start = pending.start;
+					task.end = pending.end;
+					delete task.allocationSlots;
+				}
+				if (landed) for (const { unit } of localPending) {
+					unit.revision += 1;
+					unit.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+				}
+				store.taskOperations = (store.taskOperations ?? []).filter((operation) => operation !== pending);
+				await save(store);
+				if (landed && pending.action === "delete" && input.action === "delete") return {
+					itemKey,
+					action: input.action,
+					start,
+					end
+				};
+			}
 			if (store.groupOperations?.some((operation) => operation.tasks.some((task) => task.itemKey === itemKey))) throw new Error("所属需求上次移动结果待核对，请先核对番茄");
 			const user = record(await deps.run([
 				"team",
@@ -2205,7 +2306,12 @@ function registerWorktime(ctx, deps) {
 					end
 				};
 			} catch (error) {
-				throw new Error(`Task 同步结果待核对，请刷新并在番茄确认：${error instanceof Error ? error.message : "操作失败"}`);
+				if (commandRejected(error)) {
+					store.taskOperations = (store.taskOperations ?? []).filter((value) => value !== operation);
+					await save(store);
+					throw new Error(cliDetail(error));
+				}
+				throw new Error(`Task 同步结果待核对，请刷新并在番茄确认：${cliDetail(error)}`);
 			}
 		});
 	});
@@ -2243,7 +2349,7 @@ function registerWorktime(ctx, deps) {
 			const existing = [...group, ...(store.archivedUnits ?? []).filter((unit) => unit.itemKey === first.itemKey)].flatMap((unit) => unit.tasks);
 			freezeAllocations(store, first.itemKey);
 			const tasks = allocateGroupTasks(dates, drafts, existing, unitDates([...group, ...(store.archivedUnits ?? []).filter((unit) => unit.itemKey === first.itemKey)]));
-			const { options, data, context, taskAssignees, definitions } = await metadata(deps.run, first.itemKey);
+			const { options, context, taskAssignees, definitions } = await metadata(deps.run, first.itemKey);
 			const optionValue = (key, label) => {
 				const match = options(key).find((option) => option.label === label);
 				if (!match) throw new Error(`请选择有效的 ${key}`);
@@ -2255,9 +2361,9 @@ function registerWorktime(ctx, deps) {
 				suoshutuandui: optionValue("suoshutuandui", input.team),
 				Dropdown_task: optionValue("Dropdown_task", input.category),
 				assignee: taskAssignees.map(userValue),
+				...String(input.testCategory ?? "").trim() ? { Dropdown_test: optionValue("Dropdown_test", String(input.testCategory).trim()) } : {},
 				...sprintIds(context.fields.sprint).length ? { sprint: sprintIds(context.fields.sprint) } : {}
 			};
-			if (!data.categories.includes(String(input.category))) throw new Error("任务分类仅支持软件开发或修复BUG");
 			const planKeys = new Set([
 				"DateSDate",
 				"qiwangwanchengriqi",
@@ -2325,25 +2431,140 @@ function registerWorktime(ctx, deps) {
 				unit.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
 			}
 			await save(store);
+			let templates = [];
+			try {
+				const recent = record(await deps.run([
+					"team",
+					"item",
+					"search",
+					"--iql",
+					`类型 = Task and view_project = ${JSON.stringify(text(common.view_project))} order by 创建时间 desc`,
+					"--size",
+					"30",
+					"--fields",
+					"key,Dropdown2,Dropdown_task,Dropdown_test"
+				]));
+				const seen = /* @__PURE__ */ new Set();
+				for (const raw of list(recent.items)) {
+					const value = fieldValues(raw);
+					const cost = text(value.Dropdown2);
+					const category = text(value.Dropdown_task);
+					const id = `${cost}\0${category}`;
+					if (!cost || !category || seen.has(id)) continue;
+					seen.add(id);
+					templates.push({
+						cost,
+						category,
+						test: text(value.Dropdown_test)
+					});
+				}
+			} catch {
+				templates = [];
+			}
+			let chosen = null;
+			const notices = [];
+			const cascadeCandidates = (values) => {
+				const requestedCost = text(values.Dropdown2);
+				const requestedCategory = text(values.Dropdown_task);
+				const attempts = [];
+				const push = (cost, category, test = "") => {
+					if (!cost || !category || attempts.length >= 4 || attempts.some((item) => text(item.Dropdown2) === cost && text(item.Dropdown_task) === category)) return;
+					const costOption = options("Dropdown2").find((option) => option.label === cost || option.value === cost);
+					const categoryOption = options("Dropdown_task").find((option) => option.label === category || option.value === category);
+					const next = {
+						...values,
+						Dropdown2: [costOption?.value || cost],
+						Dropdown_task: [categoryOption?.value || category]
+					};
+					if (test) next.Dropdown_test = [test];
+					else delete next.Dropdown_test;
+					attempts.push(next);
+				};
+				if (chosen) push(chosen.cost, chosen.category, chosen.test);
+				else push(requestedCost, requestedCategory);
+				for (const template of templates) if (template.category === requestedCategory) push(template.cost, template.category, template.test);
+				const rank = (category) => {
+					const index = [
+						"软件开发",
+						"修复BUG",
+						"售后支持",
+						"事物任务",
+						"事务任务",
+						"项目管理"
+					].indexOf(category);
+					return index < 0 ? 99 : index;
+				};
+				const fallbacks = [
+					...templates.filter((template) => rank(template.category) < 99),
+					{
+						cost: "售后",
+						category: "售后支持",
+						test: ""
+					},
+					{
+						cost: "售后",
+						category: "事物任务",
+						test: ""
+					},
+					{
+						cost: "交付",
+						category: "软件开发",
+						test: ""
+					},
+					{
+						cost: "主线产品",
+						category: "软件开发",
+						test: ""
+					}
+				];
+				for (const template of fallbacks.sort((a, b) => rank(a.category) - rank(b.category))) push(template.cost, template.category, template.test);
+				return attempts.length ? attempts : [values];
+			};
 			for (const { task, values, skipped } of prepared) {
 				task.status = "creating";
 				await save(store);
 				try {
-					const created = record(await deps.run([
-						"team",
-						"item",
-						"create",
-						"--workspace",
-						context.workspace,
-						"--item-type",
-						"Task",
-						"--parent",
-						first.itemKey,
-						"--title",
-						task.title,
-						"--values",
-						JSON.stringify(values)
-					]));
+					let created;
+					let used = values;
+					let lastError;
+					for (const candidate of cascadeCandidates(values)) try {
+						created = record(await deps.run([
+							"team",
+							"item",
+							"create",
+							"--workspace",
+							context.workspace,
+							"--item-type",
+							"Task",
+							"--parent",
+							first.itemKey,
+							"--title",
+							task.title,
+							"--values",
+							JSON.stringify(candidate)
+						]));
+						used = candidate;
+						lastError = void 0;
+						break;
+					} catch (error) {
+						lastError = error;
+						if (!/数据不符合级联条件|字段必填/u.test(error instanceof Error ? error.message : "")) break;
+					}
+					if (!created) throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error("创建失败");
+					if (text(used.Dropdown2) !== text(values.Dropdown2) || text(used.Dropdown_task) !== text(values.Dropdown_task)) {
+						chosen = {
+							cost: text(used.Dropdown2),
+							category: text(used.Dropdown_task),
+							test: text(used.Dropdown_test)
+						};
+						for (const unit of batch) {
+							unit.cost = chosen.cost;
+							unit.category = chosen.category;
+						}
+						const notice = `该项目不接受「${text(values.Dropdown2)} / ${text(values.Dropdown_task)}」，已改用「${chosen.cost} / ${chosen.category}」`;
+						if (!notices.includes(notice)) notices.push(notice);
+					}
+					Object.assign(values, used);
 					const key = text(created.itemKey ?? created.key ?? record(created.result).itemKey);
 					if (!keyPattern.test(key)) throw new Error("创建返回缺少事项编号，结果待核对");
 					task.itemKey = key;
@@ -2383,7 +2604,7 @@ function registerWorktime(ctx, deps) {
 					task.status = "created";
 				} catch (error) {
 					task.status = "uncertain";
-					task.error = error instanceof Error ? error.message : "创建结果待核对";
+					task.error = cliDetail(error);
 					await save(store);
 					return {
 						unit: first,
@@ -2396,7 +2617,8 @@ function registerWorktime(ctx, deps) {
 			deps.invalidate();
 			return {
 				unit: first,
-				units: group
+				units: group,
+				...notices.length ? { notice: notices.join("；") } : {}
 			};
 		});
 	});
