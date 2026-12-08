@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModelCatalog, ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
@@ -661,6 +661,8 @@ function AiReviewDialog({
 
 export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Context; close: () => void; active?: boolean }) {
   const panelRef = useRef<HTMLElement>(null)
+  const repositoryGridRef = useRef<HTMLElement>(null)
+  const [repositoryScroll, setRepositoryScroll] = useState({ canScroll: false, atStart: true, atEnd: true, current: 1, progress: 0 })
   const refreshGeneration = useRef(0)
   const workspaces = useSyncExternalStore(
     listener => ctx.workspaces.list.subscribe(listener),
@@ -691,6 +693,38 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
   const [commentBusy, setCommentBusy] = useState(false)
   const [commentStatus, setCommentStatus] = useState<string | null>(null)
 
+  const updateRepositoryScroll = useCallback(() => {
+    const grid = repositoryGridRef.current
+    if (!grid) return
+    const cards = grid.querySelectorAll<HTMLElement>('[data-repository-card]')
+    const maxScroll = Math.max(0, grid.scrollWidth - grid.clientWidth)
+    const left = Math.min(maxScroll, Math.max(0, grid.scrollLeft))
+    const canScroll = maxScroll > 1
+    let current = 1
+    if (cards.length > 1) {
+      const gap = Number.parseFloat(window.getComputedStyle(grid).columnGap) || 0
+      const step = cards[0]!.getBoundingClientRect().width + gap
+      if (step > 0) current = Math.min(cards.length, Math.floor((left + 1) / step) + 1)
+    }
+    const next = {
+      canScroll,
+      atStart: !canScroll || left <= 1,
+      atEnd: !canScroll || left >= maxScroll - 1,
+      current,
+      progress: canScroll ? left / maxScroll : 0,
+    }
+    setRepositoryScroll(previous => Object.keys(next).every(key => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next)
+  }, [])
+
+  function scrollRepositories(direction: -1 | 1) {
+    const grid = repositoryGridRef.current
+    if (!grid) return
+    const firstCard = grid.querySelector<HTMLElement>('[data-repository-card]')
+    const gap = Number.parseFloat(window.getComputedStyle(grid).columnGap) || 0
+    const distance = firstCard ? firstCard.getBoundingClientRect().width + gap : grid.clientWidth * 0.85
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    grid.scrollBy({ left: direction * distance, behavior })
+  }
 
   async function refresh() {
     const generation = ++refreshGeneration.current
@@ -779,6 +813,47 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
     return visible.filter(result => [result.workspaceTitle, result.repository, result.provider]
       .some(value => value?.toLowerCase().includes(needle)))
   }, [hiddenRepositories, query, results])
+
+  useEffect(() => {
+    if (!visible || selection) return
+    const grid = repositoryGridRef.current
+    if (!grid) return
+    let frame = 0
+    const scheduleUpdate = () => {
+      if (frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        updateRepositoryScroll()
+      })
+    }
+    const handleWheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+      const target = event.target instanceof Element ? event.target : null
+      const verticalList = target?.closest<HTMLElement>(`.${css.prList}`)
+      // PR 较多时，列表内部滚轮继续用于纵向浏览；空白区和短列表才映射为横向滚动。
+      if (verticalList && verticalList.scrollHeight > verticalList.clientHeight + 1) return
+      const maxScroll = grid.scrollWidth - grid.clientWidth
+      if (maxScroll <= 1) return
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? grid.clientWidth : 1
+      const next = Math.min(maxScroll, Math.max(0, grid.scrollLeft + event.deltaY * unit))
+      if (Math.abs(next - grid.scrollLeft) < 1) return
+      event.preventDefault()
+      grid.scrollLeft = next
+    }
+    const observer = new ResizeObserver(scheduleUpdate)
+    observer.observe(grid)
+    grid.querySelectorAll('[data-repository-card]').forEach(card => observer.observe(card))
+    grid.addEventListener('scroll', scheduleUpdate, { passive: true })
+    grid.addEventListener('wheel', handleWheel, { passive: false })
+    updateRepositoryScroll()
+    return () => {
+      observer.disconnect()
+      grid.removeEventListener('scroll', scheduleUpdate)
+      grid.removeEventListener('wheel', handleWheel)
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [filtered.length, selection, updateRepositoryScroll, visible])
+
   const visibleResults = results.filter(result => !hiddenRepositories.has(result.workspaceId))
   const total = visibleResults.reduce((sum, result) => sum + result.openCount, 0)
   const healthy = visibleResults.filter(result => !result.error).length
@@ -1060,9 +1135,10 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
           ) : null}
         </main>
       ) : (
-        <main className={css.grid}>
+        <div className={css.repositoryView}>
+        <main ref={repositoryGridRef} className={css.grid} tabIndex={0} aria-label="PR 仓库列表，可使用左右方向键横向浏览">
         {filtered.map(result => (
-          <article className={css.repo} key={result.workspaceId}>
+          <article className={css.repo} key={result.workspaceId} data-repository-card>
             <div className={css.repoHeader}>
               <div className={css.repoIdentity}>
                 <span className={css.provider}>{result.provider ?? 'GIT'}</span>
@@ -1108,6 +1184,20 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
         ))}
         {!loading && filtered.length === 0 ? <div className={css.noResults}>没有匹配的仓库</div> : null}
         </main>
+        {repositoryScroll.canScroll && filtered.length > 1 ? (
+          <nav className={css.repositoryNavigation} aria-label="仓库横向导航">
+            <div className={css.repositoryPosition}>
+              <strong>{repositoryScroll.current} / {filtered.length}</strong>
+              <span>滚轮、触控板或按钮横向浏览</span>
+            </div>
+            <div className={css.repositoryScrollProgress} aria-hidden="true"><span style={{ transform: `scaleX(${Math.max(0.04, repositoryScroll.progress)})` }} /></div>
+            <div className={css.repositoryScrollActions}>
+              <button type="button" aria-label="上一个仓库" title="上一个仓库" disabled={repositoryScroll.atStart} onClick={() => scrollRepositories(-1)}><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m10 3-5 5 5 5" /></svg></button>
+              <button type="button" aria-label="下一个仓库" title="下一个仓库" disabled={repositoryScroll.atEnd} onClick={() => scrollRepositories(1)}><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" /></svg></button>
+            </div>
+          </nav>
+        ) : null}
+        </div>
       )}</div>
       {reviewDialog && selection && detail ? (
         <AiReviewDialog
