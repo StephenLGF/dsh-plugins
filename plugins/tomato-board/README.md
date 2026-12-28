@@ -35,7 +35,7 @@ npx @deepseek-ai/dsh plugin --profile desktop add .
 
 安装前请先确认必备的 Gitee CLI 已配置完成，具体要求见下方“必备环境”。
 
-## 最新更新
+## 0.4.0 更新
 
 - **Apple HIG / macOS Sequoia 视觉升级**：
   - 新增插件内置 SF-Symbol 风格矢量图标集（`apple-icons.tsx`），替换原有 Unicode 符号；原 `icons.tsx` 保持不变以兼容宿主图标测试。
@@ -199,7 +199,7 @@ command -v gitee
 
 ## 安装
 
-仓库当前版本：`0.3.5`。GitHub 代码与 npm 发布独立；如需使用本 README 描述的最新仓库实现，请优先从 GitHub 或本地目录安装。
+仓库当前版本：`0.4.0`。GitHub 代码与 npm 发布独立；如需使用本 README 描述的最新仓库实现，请优先从 GitHub 或本地目录安装。
 
 通过 npm 安装的用户，可在对应 profile 目录升级到 npm 已发布的最新版本：
 

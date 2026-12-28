@@ -1,6 +1,6 @@
 {
   "name": "@stephen1620/dsh-tomato-board",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "description": "Gitee Team/Tomato workboard and native conversation launcher for DeepSeek Harness",
   "license": "MIT",
   "repository": {

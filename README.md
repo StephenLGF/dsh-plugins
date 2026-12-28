@@ -6,7 +6,7 @@
 
 | 插件 | 平台 / 包名 | 说明 |
 | --- | --- | --- |
-| [番茄工作台](./plugins/tomato-board) | DeepSeek Harness · `@stephen1620/dsh-tomato-board` | Apple HIG 风格事项看板、任务日历、PR 助手、团队管理与原生对话联动（0.3.5） |
+| [番茄工作台](./plugins/tomato-board) | DeepSeek Harness · `@stephen1620/dsh-tomato-board` | Apple HIG 风格事项看板、任务日历、PR 助手、团队管理与原生对话联动（0.4.0） |
 | [Tomato Studio](./antigravity/tomato-board) | Antigravity（反重力） · `tomato-board` | 基于 MCP App 的完整可视化番茄工作台（侧栏 + 副屏入口，复用全部 4 个页签与本地排期） |
 | [项目地图](./plugins/project-map) | DeepSeek Harness · `@stephen1620/dsh-project-map` | 对话区项目地图、X6 图形树、代码引用与仓库内保存（0.1.0，本地实现） |
 
