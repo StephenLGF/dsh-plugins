@@ -1644,14 +1644,13 @@ async function storyContext(run, itemKey) {
 	};
 }
 /** One Task create screen: the dropdown options come from Tomato, never from local constants. */
-async function taskScreen(run, itemKey) {
-	const context = await storyContext(run, itemKey);
+async function loadFieldDefinitions(run, workspace) {
 	const definitions = list(await run([
 		"team",
 		"field",
 		"workspace",
 		"--workspace",
-		context.workspace,
+		workspace,
 		"--item-type",
 		"Task",
 		"--fields",
@@ -1666,7 +1665,6 @@ async function taskScreen(run, itemKey) {
 		}));
 	};
 	return {
-		context,
 		definitions,
 		options
 	};
@@ -1678,24 +1676,25 @@ const retiredOption = (label) => /不要选|废弃/u.test(label);
 * so the pairs this project already uses are read back from its own Tasks: a cost
 * that only ever ran with 售后支持 must not offer 软件开发.
 */
-async function categoriesFor(run, itemKey, cost) {
-	const { context, options } = await taskScreen(run, itemKey);
+async function categoriesFor(run, itemKey, cost, helpers) {
+	const context = await (helpers ? helpers.getStory(itemKey) : storyContext(run, itemKey));
+	const filter = cost ? ` and Dropdown2 = ${JSON.stringify(cost)}` : "";
+	const [{ options }, searchPayload] = await Promise.all([helpers ? helpers.getFields(context.workspace) : loadFieldDefinitions(run, context.workspace), run([
+		"team",
+		"item",
+		"search",
+		"--iql",
+		`类型 = Task and view_project = ${JSON.stringify(context.project)}${filter} order by 创建时间 desc`,
+		"--size",
+		"50",
+		"--fields",
+		"key,Dropdown2,Dropdown_task"
+	]).catch(() => null)]);
 	const all = options("Dropdown_task").filter((option) => !retiredOption(option.label));
 	const labelOf = new Map(all.map((option) => [option.value, option.label]));
 	const seen = /* @__PURE__ */ new Map();
-	try {
-		const filter = cost ? ` and Dropdown2 = ${JSON.stringify(cost)}` : "";
-		const payload = record(await run([
-			"team",
-			"item",
-			"search",
-			"--iql",
-			`类型 = Task and view_project = ${JSON.stringify(context.project)}${filter} order by 创建时间 desc`,
-			"--size",
-			"50",
-			"--fields",
-			"key,Dropdown2,Dropdown_task"
-		]));
+	if (searchPayload !== null) {
+		const payload = record(searchPayload);
 		for (const raw of list(payload.items)) {
 			const stored = text(fieldValues(raw).Dropdown_task);
 			if (!stored) continue;
@@ -1703,7 +1702,7 @@ async function categoriesFor(run, itemKey, cost) {
 			if (retiredOption(label)) continue;
 			seen.set(label, (seen.get(label) ?? 0) + 1);
 		}
-	} catch {}
+	}
 	const observed = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([label]) => label);
 	return {
 		cost,
@@ -1712,31 +1711,32 @@ async function categoriesFor(run, itemKey, cost) {
 		testCategories: options("Dropdown_test").map((option) => option.label)
 	};
 }
-async function metadata(run, itemKey) {
-	const { context, definitions, options } = await taskScreen(run, itemKey);
-	const { project, workspace, fields } = context;
-	const current = record(await run([
+async function metadata(run, itemKey, helpers) {
+	const [context, current] = await Promise.all([helpers ? helpers.getStory(itemKey) : storyContext(run, itemKey), helpers ? helpers.getUser() : run([
 		"team",
 		"user",
 		"current"
-	]));
+	]).then(record)]);
+	const { project, fields } = context;
 	const currentId = text(current.userId ?? current.objectId);
 	if (!currentId) throw new Error("无法确定当前登录用户，不能分配 Task");
 	const taskAssignees = [{
 		...current,
 		objectId: currentId
 	}];
-	const recentValues = list(record(await run([
+	const iql = `所属空间 = ${JSON.stringify(text(record(context.story.workspace).name))} and 类型 = Task and view_project = ${JSON.stringify(project)} order by 创建时间 desc`;
+	const [{ definitions, options }, recentRaw] = await Promise.all([helpers ? helpers.getFields(context.workspace) : loadFieldDefinitions(run, context.workspace), run([
 		"team",
 		"item",
 		"search",
 		"--iql",
-		`所属空间 = ${JSON.stringify(text(record(context.story.workspace).name))} and 类型 = Task and view_project = ${JSON.stringify(project)} order by 创建时间 desc`,
+		iql,
 		"--size",
 		"10",
 		"--fields",
 		"key,Dropdown2,suoshutuandui"
-	])).items).map(fieldValues);
+	])]);
+	const recentValues = list(record(recentRaw).items).map(fieldValues);
 	const unanimous = (key) => {
 		const values = [...new Set(recentValues.map((value) => text(value[key])).filter(Boolean))];
 		return values.length === 1 ? values[0] : "";
@@ -1872,16 +1872,66 @@ function registerWorktime(ctx, deps) {
 		}), `tomato-board: ${path}`);
 	};
 	const taskBugs = createTaskBugService(deps.run, deps);
+	let cachedUser = null;
+	let userInFlight = null;
+	const fieldsCache = /* @__PURE__ */ new Map();
+	const fieldsInFlight = /* @__PURE__ */ new Map();
+	const storyInFlight = /* @__PURE__ */ new Map();
+	const readHelpers = {
+		getUser() {
+			const now = Date.now();
+			if (cachedUser && cachedUser.expiresAt > now) return Promise.resolve(cachedUser.value);
+			if (userInFlight) return userInFlight;
+			userInFlight = deps.run([
+				"team",
+				"user",
+				"current"
+			]).then((raw) => {
+				const value = record(raw);
+				cachedUser = {
+					expiresAt: Date.now() + 6e4,
+					value
+				};
+				return value;
+			}).finally(() => {
+				userInFlight = null;
+			});
+			return userInFlight;
+		},
+		getFields(workspace) {
+			const now = Date.now();
+			const hit = fieldsCache.get(workspace);
+			if (hit && hit.expiresAt > now) return Promise.resolve(hit.value);
+			const pending = fieldsInFlight.get(workspace);
+			if (pending) return pending;
+			const promise = loadFieldDefinitions(deps.run, workspace).then((value) => {
+				fieldsCache.set(workspace, {
+					expiresAt: Date.now() + 5 * 6e4,
+					value
+				});
+				return value;
+			}).finally(() => {
+				fieldsInFlight.delete(workspace);
+			});
+			fieldsInFlight.set(workspace, promise);
+			return promise;
+		},
+		getStory(itemKey) {
+			const pending = storyInFlight.get(itemKey);
+			if (pending) return pending;
+			const promise = storyContext(deps.run, itemKey).finally(() => {
+				storyInFlight.delete(itemKey);
+			});
+			storyInFlight.set(itemKey, promise);
+			return promise;
+		}
+	};
 	async function refreshRequirementTasks(store, itemKey) {
 		const group = [...store.units, ...store.archivedUnits ?? []].filter((unit) => unit.itemKey === itemKey);
 		if (!group.length) return;
-		const [context, current] = await Promise.all([storyContext(deps.run, itemKey), deps.run([
-			"team",
-			"user",
-			"current"
-		])]);
-		const user = record(current);
+		const [context, user] = await Promise.all([readHelpers.getStory(itemKey), readHelpers.getUser()]);
 		const tasks = [];
+		const seenKeys = /* @__PURE__ */ new Set();
 		for (let page = 1;; page++) {
 			if (page > 100) throw new Error("需求下 Task 过多，无法完整核对");
 			const payload = record(await deps.run([
@@ -1898,37 +1948,48 @@ function registerWorktime(ctx, deps) {
 				"50"
 			]));
 			if (!Array.isArray(payload.items)) throw new Error("读取需求 Task 失败，不能使用本地记录计算工时");
+			const uniqueKeys = [];
 			for (const raw of payload.items) {
 				const key = text(record(raw).key);
-				if (!keyPattern.test(key) || tasks.some((task) => task.itemKey === key)) continue;
-				const remote = record(await deps.run([
-					"team",
-					"item",
-					"view",
-					key
-				]));
-				const values = fieldValues(remote);
-				if (!isScheduledTask(text(remote.itemType)) || !list(values.assignee).map(record).some((owner) => text(user.userId) && text(owner.objectId ?? owner.value) === text(user.userId) || text(user.username) && text(owner.username) === text(user.username))) continue;
-				const parent = record(remote.ancestor);
-				const ancestors = list(remote.ancestors).map((value) => text(record(value).objectId ?? value));
-				const parentId = text(context.story.objectId ?? context.story.itemId);
-				if (text(parent.objectId) ? text(parent.objectId) !== parentId : ancestors.length !== 1 || ancestors[0] !== parentId) continue;
-				const start = localDate(values.DateSDate);
-				const end = localDate(values.qiwangwanchengriqi);
-				const days = Number(values.planStoryPoint);
-				if (!start || !end || end < start || !Number.isFinite(days) || days <= 0) continue;
-				const journal = group.flatMap((unit) => unit.tasks).find((task) => task.itemKey === key);
-				tasks.push({
-					stage: journal?.stage ?? "develop",
-					itemType: text(remote.itemType),
-					itemKey: key,
-					title: text(remote.name),
-					start,
-					end,
-					days,
-					status: "created",
-					...journal?.start === start && journal.end === end && journal.days === days && journal.allocationSlots ? { allocationSlots: [...journal.allocationSlots] } : {}
-				});
+				if (!keyPattern.test(key) || seenKeys.has(key)) continue;
+				seenKeys.add(key);
+				uniqueKeys.push(key);
+			}
+			const parentId = text(context.story.objectId ?? context.story.itemId);
+			for (let offset = 0; offset < uniqueKeys.length; offset += 6) {
+				const batch = uniqueKeys.slice(offset, offset + 6);
+				const details = await Promise.all(batch.map(async (key) => ({
+					key,
+					remote: record(await deps.run([
+						"team",
+						"item",
+						"view",
+						key
+					]))
+				})));
+				for (const { key, remote } of details) {
+					const values = fieldValues(remote);
+					if (!isScheduledTask(text(remote.itemType)) || !list(values.assignee).map(record).some((owner) => text(user.userId) && text(owner.objectId ?? owner.value) === text(user.userId) || text(user.username) && text(owner.username) === text(user.username))) continue;
+					const parent = record(remote.ancestor);
+					const ancestors = list(remote.ancestors).map((value) => text(record(value).objectId ?? value));
+					if (text(parent.objectId) ? text(parent.objectId) !== parentId : ancestors.length !== 1 || ancestors[0] !== parentId) continue;
+					const start = localDate(values.DateSDate);
+					const end = localDate(values.qiwangwanchengriqi);
+					const days = Number(values.planStoryPoint);
+					if (!start || !end || end < start || !Number.isFinite(days) || days <= 0) continue;
+					const journal = group.flatMap((unit) => unit.tasks).find((task) => task.itemKey === key);
+					tasks.push({
+						stage: journal?.stage ?? "develop",
+						itemType: text(remote.itemType),
+						itemKey: key,
+						title: text(remote.name),
+						start,
+						end,
+						days,
+						status: "created",
+						...journal?.start === start && journal.end === end && journal.days === days && journal.allocationSlots ? { allocationSlots: [...journal.allocationSlots] } : {}
+					});
+				}
 			}
 			if (payload.items.length < 50 || payload.nextPageIndex === -1) break;
 		}
@@ -2031,11 +2092,11 @@ function registerWorktime(ctx, deps) {
 			creationHistory: void 0
 		};
 	});
-	route("/api/tomato-board/worktime/metadata", "GET", async (_, query) => (await metadata(deps.run, query.get("itemKey") ?? "")).data);
+	route("/api/tomato-board/worktime/metadata", "GET", async (_, query) => (await metadata(deps.run, query.get("itemKey") ?? "", readHelpers)).data);
 	route("/api/tomato-board/worktime/categories", "GET", async (_, query) => {
 		const itemKey = query.get("itemKey") ?? "";
 		if (!keyPattern.test(itemKey)) throw new Error("无效的需求编号");
-		return categoriesFor(deps.run, itemKey, (query.get("cost") ?? "").trim());
+		return categoriesFor(deps.run, itemKey, (query.get("cost") ?? "").trim(), readHelpers);
 	});
 	route("/api/tomato-board/worktime/ranges", "POST", async (request) => {
 		const input = await body(request);
@@ -2159,6 +2220,71 @@ function registerWorktime(ctx, deps) {
 		]));
 		if (localDate(actual.DateSDate) !== start || localDate(actual.qiwangwanchengriqi) !== end) throw new Error("计划日期回读不一致");
 	}
+	/** Persist each requirement-owned Task immediately, so a later failure cannot hide completed writes. */
+	async function syncRequirementTask(store, itemKey, start, end) {
+		const local = [...store.units, ...store.archivedUnits ?? []].flatMap((unit) => unit.tasks.map((task) => ({
+			unit,
+			task
+		}))).filter((value) => value.task.itemKey === itemKey);
+		const operation = {
+			itemKey,
+			action: "move",
+			start,
+			end,
+			startedAt: (/* @__PURE__ */ new Date()).toISOString()
+		};
+		store.taskOperations = [...store.taskOperations ?? [], operation];
+		await save(store);
+		try {
+			await writeTaskDates(itemKey, start, end);
+			for (const { task } of local) {
+				task.start = start;
+				task.end = end;
+				delete task.allocationSlots;
+			}
+			for (const { unit } of local) {
+				unit.revision += 1;
+				unit.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+			}
+			store.taskOperations = (store.taskOperations ?? []).filter((value) => value !== operation);
+			await save(store);
+		} catch (error) {
+			if (commandRejected(error)) {
+				store.taskOperations = (store.taskOperations ?? []).filter((value) => value !== operation);
+				await save(store);
+			}
+			throw error;
+		}
+	}
+	/** Map a range move/edge resize to Tasks wholly contained by that range. */
+	function requirementTaskChanges(unit, change) {
+		return unit.tasks.flatMap((task) => {
+			if (task.status !== "created" || !task.itemKey || task.start < unit.start || task.end > unit.end) return [];
+			let start = task.start;
+			let end = task.end;
+			if (change.action === "move") {
+				start = addDays(start, change.delta);
+				end = addDays(end, change.delta);
+			} else if (change.start > unit.start) {
+				if (task.end < change.start) {
+					start = change.start;
+					end = change.start;
+				} else if (task.start < change.start) start = change.start;
+			} else if (change.end < unit.end) {
+				if (task.start > change.end) {
+					start = change.end;
+					end = change.end;
+				} else if (task.end > change.end) end = change.end;
+			}
+			return start === task.start && end === task.end ? [] : [{
+				itemKey: task.itemKey,
+				expectedStart: task.start,
+				expectedEnd: task.end,
+				start,
+				end
+			}];
+		});
+	}
 	route("/api/tomato-board/worktime/requirement", "POST", async (request) => {
 		const input = await body(request);
 		if (!["move", "resize"].includes(String(input.action))) throw new Error("无效的需求操作");
@@ -2186,6 +2312,21 @@ function registerWorktime(ctx, deps) {
 				...unit,
 				tasks: [...unit.tasks]
 			}));
+			const taskChanges = requirementTaskChanges(group.find((unit) => unit.id === change.id), change);
+			if (taskChanges.length) {
+				if (store.taskOperations?.some((operation) => taskChanges.some((task) => task.itemKey === operation.itemKey))) throw new Error("相关 Task 上次同步结果待核对，请先核对番茄");
+				const user = record(await deps.run([
+					"team",
+					"user",
+					"current"
+				]));
+				for (const task of taskChanges) await ownedTask(task.itemKey, task.expectedStart, task.expectedEnd, user);
+				try {
+					for (const task of taskChanges) await syncRequirementTask(store, task.itemKey, task.start, task.end);
+				} catch (error) {
+					throw new Error(`需求时间段未保存；已完成的 Task 改期已保留，请刷新后重试：${cliDetail(error)}`);
+				}
+			}
 			for (const unit of next) datesBetween(unit.start, unit.end);
 			for (const unit of next) {
 				unit.revision += 1;
@@ -2575,7 +2716,31 @@ function registerWorktime(ctx, deps) {
 						"view",
 						key
 					]));
-					const actual = fieldValues(verified);
+					let actual = fieldValues(verified);
+					const actualPresent = (value) => Boolean(localDate(value.StartDate) || localDate(value.ActualFinishTime) || value.StoryPoint1 != null && value.StoryPoint1 !== "" && Number(value.StoryPoint1) !== 0);
+					if (actualKeys.some((field) => skipped.has(field)) && actualPresent(actual)) {
+						await deps.run([
+							"team",
+							"item",
+							"edit",
+							key,
+							"--values",
+							JSON.stringify({
+								StartDate: null,
+								ActualFinishTime: null,
+								StoryPoint1: null
+							})
+						]);
+						actual = fieldValues(await deps.run([
+							"team",
+							"item",
+							"view",
+							key
+						]));
+						if (actualPresent(actual)) throw new Error("番茄自动填入的实际日期未能清理，请核对 Task");
+						const notice = `${key} 的实际日期超出可填范围，已清理番茄自动填入的默认值`;
+						if (!notices.includes(notice)) notices.push(notice);
+					}
 					if (!list(verified.ancestors).map((value) => text(record(value).objectId ?? value)).includes(text(context.story.objectId ?? context.story.itemId))) throw new Error("父故事校验失败");
 					const broken = [
 						["name", text(verified.name) === task.title],

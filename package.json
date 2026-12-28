@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build:tomato-board": "node scripts/build-tomato-board.mjs",
+    "build:antigravity-tomato-board": "node scripts/build-antigravity-tomato-board.mjs",
     "test": "node --test tests/*.test.mjs",
     "verify:packages": "node scripts/verify-package.mjs plugins/tomato-board && node scripts/verify-package.mjs plugins/project-map"
   }

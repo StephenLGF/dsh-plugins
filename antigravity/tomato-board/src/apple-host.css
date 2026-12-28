@@ -1,0 +1,356 @@
+/* Apple HIG Host Design Tokens & DSH Token Bridge for Antigravity Tomato Studio */
+:root {
+  /* Apple HIG Light Palette */
+  --apple-canvas: var(--color-background-secondary, #f5f5f7);
+  --apple-sidebar: rgba(246, 246, 248, 0.82);
+  --apple-seg-active: #ffffff;
+  --apple-pr-src: #5856d6;
+  --apple-pr-dst: #1f9a44;
+  --apple-diff-add-fg: #1f7a38;
+  --apple-diff-add-bg: rgba(52, 199, 89, 0.11);
+  --apple-diff-del-fg: #c42b23;
+  --apple-diff-del-bg: rgba(255, 59, 48, 0.10);
+  --apple-surface: var(--color-background-primary, #ffffff);
+  --apple-surface-elevated: #ffffff;
+  --apple-surface-subtle: rgba(118, 118, 128, 0.10);
+  --apple-surface-hover: rgba(118, 118, 128, 0.14);
+  --apple-text-primary: var(--color-text-primary, #1d1d1f);
+  --apple-text-secondary: var(--color-text-secondary, #6e6e73);
+  --apple-text-tertiary: var(--color-text-tertiary, #8e8e93);
+  --apple-border: var(--color-border-primary, rgba(0, 0, 0, 0.09));
+  --apple-border-strong: rgba(0, 0, 0, 0.16);
+  --apple-accent: #007aff;
+  --apple-red: #ff3b30;
+  --apple-red-soft: rgba(255, 59, 48, 0.12);
+  --apple-green: #34c759;
+  --apple-green-soft: rgba(52, 199, 89, 0.14);
+  --apple-amber: #ff9500;
+  --apple-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Bridge Harness --dsw-alias-* tokens onto Apple HIG tokens */
+  --dsw-font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif);
+  --dsw-alias-bg-base: var(--apple-canvas);
+  --dsw-alias-bg-layer-1: var(--apple-surface);
+  --dsw-alias-bg-layer-2: var(--apple-surface-elevated);
+  --dsw-alias-bg-overlay: var(--apple-surface-subtle);
+  --dsw-alias-bg-module-platform: #ededf0;
+  --dsw-alias-interactive-bg-hover: var(--apple-surface-hover);
+  --dsw-alias-button-floating-hover: #ffffff;
+  --dsw-alias-label-primary: var(--apple-text-primary);
+  --dsw-alias-label-primary-inverted: #ffffff;
+  --dsw-alias-label-secondary: var(--apple-text-secondary);
+  --dsw-alias-label-tertiary: var(--apple-text-tertiary);
+  --dsw-alias-border-l2: var(--apple-border);
+  --dsw-alias-border-l3: var(--apple-border-strong);
+  --dsw-alias-state-business-primary: var(--apple-accent);
+  --dsw-alias-state-error-primary: var(--apple-red);
+  --dsw-alias-state-error-secondary: var(--apple-red-soft);
+  --dsw-alias-state-success-primary: #5856d6;
+  --dsw-shadow-lv1: 0 1px 2px rgba(0, 0, 0, 0.045), 0 0 0 0.5px var(--apple-border);
+  --dsw-shadow-lv2: 0 6px 16px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --dsw-shadow-lv3: 0 20px 52px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06);
+  --ds-transition-duration-fast: 160ms;
+  --ds-ease-in-out: var(--apple-spring);
+
+  color-scheme: light;
+}
+
+[data-theme="dark"],
+html.dark {
+  --apple-canvas: var(--color-background-secondary, #161618);
+  --apple-sidebar: rgba(26, 26, 30, 0.82);
+  --apple-seg-active: rgba(99, 99, 102, 0.52);
+  --apple-pr-src: #bf5af2;
+  --apple-pr-dst: #30d158;
+  --apple-diff-add-fg: #4cd964;
+  --apple-diff-add-bg: rgba(48, 209, 88, 0.15);
+  --apple-diff-del-fg: #ff6961;
+  --apple-diff-del-bg: rgba(255, 69, 58, 0.16);
+  --apple-surface: var(--color-background-primary, #222226);
+  --apple-surface-elevated: #28282c;
+  --apple-surface-subtle: rgba(118, 118, 128, 0.22);
+  --apple-surface-hover: rgba(118, 118, 128, 0.30);
+  --apple-text-primary: var(--color-text-primary, #f5f5f7);
+  --apple-text-secondary: var(--color-text-secondary, #a1a1a6);
+  --apple-text-tertiary: var(--color-text-tertiary, #787880);
+  --apple-border: var(--color-border-primary, rgba(255, 255, 255, 0.11));
+  --apple-border-strong: rgba(255, 255, 255, 0.20);
+  --apple-accent: #0a84ff;
+  --apple-red: #ff453a;
+  --apple-red-soft: rgba(255, 69, 58, 0.18);
+  --apple-green: #30d158;
+  --apple-green-soft: rgba(48, 209, 88, 0.18);
+  --apple-amber: #ff9f0a;
+
+  --dsw-alias-bg-module-platform: #1c1c20;
+  --dsw-alias-button-floating-hover: #2c2c30;
+  --dsw-alias-state-success-primary: #5e5ce6;
+  --dsw-shadow-lv1: 0 1px 2px rgba(0, 0, 0, 0.32), 0 0 0 0.5px var(--apple-border);
+  --dsw-shadow-lv2: 0 8px 20px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --dsw-shadow-lv3: 0 24px 60px rgba(0, 0, 0, 0.56), 0 2px 10px rgba(0, 0, 0, 0.32);
+
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--apple-canvas);
+  color: var(--apple-text-primary);
+  font-family: var(--dsw-font-family);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Primitives Shim: Apple HIG Buttons */
+.ag-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0.5px solid transparent;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--apple-text-primary);
+  background: transparent;
+  transition: background 160ms var(--apple-spring), border-color 160ms var(--apple-spring), color 160ms var(--apple-spring), transform 110ms var(--apple-spring), opacity 140ms ease;
+}
+.ag-btn:active:not(:disabled) { transform: scale(0.965); }
+.ag-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.ag-btn:focus-visible { outline: 2px solid var(--apple-accent); outline-offset: 2px; }
+
+.ag-btn-sm { min-height: 26px; padding: 0 9px; font-size: 12px; border-radius: 8px; }
+.ag-btn-primary {
+  background: var(--apple-accent);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--apple-accent) 28%, transparent);
+}
+.ag-btn-primary:hover:not(:disabled) { filter: brightness(1.07); }
+.ag-btn-outline,
+.ag-btn-toolbar {
+  border-color: var(--apple-border);
+  background: color-mix(in srgb, var(--apple-surface) 84%, transparent);
+  color: var(--apple-text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.ag-btn-outline:hover:not(:disabled),
+.ag-btn-toolbar:hover:not(:disabled) {
+  background: var(--apple-surface-hover);
+}
+.ag-btn-ghost:hover:not(:disabled) { background: var(--apple-surface-subtle); }
+.ag-btn-danger {
+  background: var(--apple-red);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* Primitives Shim: Apple Glass Modal */
+.ag-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: ag-fade-in 180ms var(--apple-spring);
+}
+.ag-modal {
+  width: min(560px, 94vw);
+  max-height: min(88vh, 820px);
+  display: flex;
+  flex-direction: column;
+  border: 0.5px solid var(--apple-border);
+  border-radius: 18px;
+  background: var(--apple-surface-elevated);
+  box-shadow: var(--dsw-shadow-lv3);
+  color: var(--apple-text-primary);
+  overflow: hidden;
+  animation: ag-scale-in 200ms var(--apple-spring);
+}
+.ag-modal-header {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 0.5px solid var(--apple-border);
+}
+.ag-modal-title-wrap { min-width: 0; flex: 1; }
+.ag-modal-title { margin: 0; font-size: 15.5px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.3; }
+.ag-modal-desc { margin: 4px 0 0; font-size: 12px; color: var(--apple-text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
+.ag-modal-close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--apple-surface-subtle);
+  color: var(--apple-text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+.ag-modal-close:hover { background: var(--apple-surface-hover); color: var(--apple-text-primary); }
+.ag-modal-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; }
+.ag-modal-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px 14px;
+  border-top: 0.5px solid var(--apple-border);
+}
+
+/* Primitives Shim: Apple Glass Menu */
+.ag-menu-anchor { display: inline-flex; position: relative; }
+.ag-menu-popover {
+  position: fixed;
+  z-index: 2500;
+  min-width: 190px;
+  max-width: 340px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 5px;
+  border: 0.5px solid var(--apple-border);
+  border-radius: 13px;
+  background: var(--apple-surface-elevated);
+  box-shadow: var(--dsw-shadow-lv3);
+  animation: ag-scale-in 150ms var(--apple-spring);
+}
+.ag-menu-item {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--apple-text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+}
+.ag-menu-item:hover:not(:disabled) { background: color-mix(in srgb, var(--apple-accent) 12%, transparent); }
+.ag-menu-item[aria-checked="true"],
+.ag-menu-item[data-selected="true"] { font-weight: 600; color: var(--apple-accent); }
+.ag-menu-item:disabled { opacity: 0.4; cursor: not-allowed; }
+.ag-menu-sep { height: 0.5px; margin: 4px 6px; background: var(--apple-border); }
+
+/* Primitives Shim: Apple Toast */
+.ag-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 3000;
+  padding: 8px 16px;
+  border: 0.5px solid var(--apple-border);
+  border-radius: 999px;
+  background: var(--apple-surface-elevated);
+  color: var(--apple-text-primary);
+  box-shadow: var(--dsw-shadow-lv2);
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: none;
+  animation: ag-toast-in 190ms var(--apple-spring);
+}
+
+/* Antigravity Item & PR Action Sheets */
+.ag-sheet-section { display: grid; gap: 10px; padding: 12px 0; border-top: 0.5px solid var(--apple-border); }
+.ag-sheet-section:first-child { border-top: 0; padding-top: 2px; }
+.ag-sheet-label { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; color: var(--apple-text-secondary); text-transform: uppercase; }
+.ag-sheet-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 0.5px solid var(--apple-border);
+  background: var(--apple-surface-subtle);
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--apple-text-secondary);
+}
+.ag-mono { font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ag-transition-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+.ag-action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ag-prompt-preview {
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 0.5px solid var(--apple-border);
+  border-radius: 11px;
+  background: var(--apple-canvas);
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ag-ws-list { display: grid; gap: 8px; }
+.ag-ws-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--apple-border);
+  border-radius: 12px;
+  background: var(--apple-canvas);
+}
+.ag-ws-row strong { display: block; font-size: 13px; }
+.ag-ws-row small { display: block; color: var(--apple-text-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.ag-ws-form { display: flex; gap: 8px; }
+.ag-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border: 0.5px solid var(--apple-border-strong);
+  border-radius: 9px;
+  background: var(--apple-canvas);
+  color: var(--apple-text-primary);
+  font: inherit;
+  font-size: 12.5px;
+}
+.ag-input:focus {
+  outline: none;
+  border-color: var(--apple-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--apple-accent) 16%, transparent);
+}
+.ag-err { padding: 8px 11px; border-radius: 9px; background: var(--apple-red-soft); color: var(--apple-red); font-size: 12px; }
+.ag-ok { padding: 8px 11px; border-radius: 9px; background: var(--apple-green-soft); color: var(--apple-green); font-size: 12px; }
+
+@keyframes ag-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ag-scale-in { from { opacity: 0; transform: scale(0.97) translateY(4px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes ag-toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }

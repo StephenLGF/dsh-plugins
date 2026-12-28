@@ -1,8 +1,17 @@
 const TYPE_TONES: Record<string, string> = {
-  Story: '#2f7d72', EnablerStory: '#2777a8', Task: '#7b61a8', 跟踪任务: '#a14f78', Bug: '#c34f43', 缺陷: '#c34f43', 测试缺陷: '#d06438', Epic: '#9a6b24', Feature: '#3f68ad',
+  Story: '#0e94a8',
+  EnablerStory: '#007aff',
+  Task: '#5856d6',
+  跟踪任务: '#c63b84',
+  Bug: '#ff3b30',
+  缺陷: '#ff3b30',
+  测试缺陷: '#ff9500',
+  Epic: '#af52de',
+  Feature: '#34c759',
 }
+
 export function typeTone(type: string): string {
   if (TYPE_TONES[type]) return TYPE_TONES[type]
-  const palette = ['#2f7d72', '#2777a8', '#7b61a8', '#c34f43', '#9a6b24', '#51753a', '#a14f78']
+  const palette = ['#0e94a8', '#007aff', '#5856d6', '#ff3b30', '#ff9500', '#34c759', '#c63b84', '#af52de']
   return palette[[...type].reduce((hash, char) => hash + char.charCodeAt(0), 0) % palette.length]!
 }

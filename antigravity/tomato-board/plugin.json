@@ -1,0 +1,12 @@
+{
+  "name": "tomato-board",
+  "displayName": "Tomato Studio",
+  "description": "Apple-style Gitee Team (Tomato) visual workbench for Antigravity: Kanban board, worktime calendar & weekly reporting, PR assistant, and team metrics.",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开番茄工作台查看我负责的事项看板",
+    "打开番茄工作台的任务日历并准备本周一键报工",
+    "打开番茄工作台的 PR 助手查看待处理 PR"
+  ]
+}

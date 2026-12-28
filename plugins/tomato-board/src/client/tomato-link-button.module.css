@@ -1,6 +1,45 @@
-/* Beat page-level button defaults so every surface keeps the same geometry. */
-.button.button { box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; vertical-align: middle; }
-.button.button:hover:not(:disabled) { color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-interactive-bg-hover); }
-.button.button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
-.button.button:disabled { cursor: not-allowed; opacity: .4; }
-.button svg { display: block; flex: none; }
+/* Beat page-level button defaults so every surface keeps crisp Apple icon geometry. */
+.button.button {
+  box-sizing: border-box;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1)) 90%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.7)) 72%, transparent);
+  color: var(--dsw-alias-label-secondary, #6e6e73);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.button.button:hover:not(:disabled) {
+  color: var(--dsw-alias-state-business-primary, #007aff);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #007aff) 30%, var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1)));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #007aff) 9%, transparent);
+}
+
+.button.button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.button.button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #007aff);
+  outline-offset: 2px;
+}
+
+.button.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.38;
+}
+
+.button svg {
+  display: block;
+  flex: none;
+}

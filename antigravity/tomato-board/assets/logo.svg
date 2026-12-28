@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6B57" />
+      <stop offset="55%" stop-color="#FF3B30" />
+      <stop offset="100%" stop-color="#D70040" />
+    </linearGradient>
+    <linearGradient id="gloss" x1="64" y1="14" x2="64" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+    <filter id="cardShadow" x="0" y="0" width="128" height="128" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#7A001E" flood-opacity="0.28" />
+    </filter>
+  </defs>
+  <!-- macOS squircle with ~10% transparent outer margin -->
+  <rect x="13" y="13" width="102" height="102" rx="24" fill="url(#bg)" />
+  <rect x="13" y="13" width="102" height="51" rx="24" fill="url(#gloss)" />
+  <rect x="13.75" y="13.75" width="100.5" height="100.5" rx="23.25" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.5" />
+  <!-- Tomato leaf motif -->
+  <path d="M64 31C64 25 69.5 22 75 24C71.5 29 67.5 31.5 64 32.5C60.5 31.5 56.5 29 53 24C58.5 22 64 25 64 31Z" fill="#34C759" />
+  <path d="M64 27L64 35" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round" />
+  <!-- Three translucent Kanban columns -->
+  <g filter="url(#cardShadow)">
+    <rect x="29" y="42" width="20" height="52" rx="6" fill="#FFFFFF" fill-opacity="0.94" />
+    <rect x="54" y="42" width="20" height="38" rx="6" fill="#FFFFFF" fill-opacity="0.88" />
+    <rect x="79" y="42" width="20" height="46" rx="6" fill="#FFFFFF" fill-opacity="0.92" />
+  </g>
+  <rect x="33" y="48" width="12" height="4" rx="2" fill="#FF3B30" fill-opacity="0.65" />
+  <rect x="33" y="56" width="12" height="4" rx="2" fill="#007AFF" fill-opacity="0.45" />
+  <rect x="58" y="48" width="12" height="4" rx="2" fill="#5856D6" fill-opacity="0.55" />
+  <rect x="83" y="48" width="12" height="4" rx="2" fill="#34C759" fill-opacity="0.65" />
+  <rect x="83" y="56" width="12" height="4" rx="2" fill="#FF9500" fill-opacity="0.55" />
+</svg>

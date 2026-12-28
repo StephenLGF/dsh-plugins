@@ -1,4 +1,17 @@
 import { IconChevronDown, IconClose, IconCopy, IconRefresh } from './icons.tsx'
+import {
+  IconBrandTomato,
+  IconCalendar,
+  IconClearX,
+  IconEye,
+  IconEyeOff,
+  IconGitPullRequest,
+  IconKanban,
+  IconSearch,
+  IconSliders,
+  IconUsers,
+} from './apple-icons.tsx'
+import type { CSSProperties } from 'react'
 import { typeTone } from './item-type-colors.ts'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
@@ -18,6 +31,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { TomatoLinkButton } from './TomatoLinkButton.tsx'
 import css from './tomato-board.module.css'
 import { PrAssistant } from './PrAssistant.tsx'
+import type { PrAntigravityAction } from './PrAssistant.tsx'
 import { TeamManagement } from './TeamManagement.tsx'
 import { Worktime } from './Worktime.tsx'
 import { AssigneePicker } from './AssigneePicker.tsx'
@@ -356,12 +370,66 @@ function CreateConversationDialog({ ctx, item }: { ctx: Context; item: TomatoIte
   )
 }
 
-function TomatoBoardPanel({ ctx }: { ctx: Context }) {
+export type TomatoBoardTab = 'board' | 'worktime' | 'pr' | 'team'
+
+export interface TomatoBoardExternalControl {
+  tab?: TomatoBoardTab
+  assignee?: string
+  search?: string
+  refresh?: boolean
+  seq: number
+}
+
+function statusDotColor(status: string): string {
+  if (/已完成|测试通过|测试完成|已关闭|已上线/u.test(status)) return '#34c759'
+  if (/开发中|修复中|Bugfix|进行中/u.test(status)) return '#ff9500'
+  if (/待测试|测试中|核对/u.test(status)) return '#5856d6'
+  if (/新建|待开发|待处理/u.test(status)) return '#007aff'
+  return '#8e8e93'
+}
+
+function priorityTone(label: string): string | undefined {
+  if (label === 'P0') return '#ff3b30'
+  if (label === 'P1') return '#ff9500'
+  if (label === 'P2') return '#007aff'
+  return undefined
+}
+
+const TAB_META: Record<TomatoBoardTab, { label: string; subtitle: string }> = {
+  board: { label: '事项看板', subtitle: '按状态泳道管理事项与对话联动' },
+  worktime: { label: worktimeText.title, subtitle: '需求排期、工时分配与每周报工' },
+  pr: { label: 'PR 助手', subtitle: '多仓库评审、升级文档与冲突处理' },
+  team: { label: '团队管理', subtitle: '迭代故事点与 Task 人天分布' },
+}
+
+export function TomatoBoardPanel({
+  ctx,
+  hostMode = 'harness',
+  initialTab = 'board',
+  externalControl,
+  onItemSelect,
+  onManageWorkspaces,
+  onPrAntigravityAction,
+}: {
+  ctx: Context
+  hostMode?: 'harness' | 'antigravity'
+  initialTab?: TomatoBoardTab
+  externalControl?: TomatoBoardExternalControl
+  onItemSelect?: (item: TomatoItem) => void
+  onManageWorkspaces?: () => void
+  onPrAntigravityAction?: (action: PrAntigravityAction) => void
+}) {
+  const isAntigravity = hostMode === 'antigravity'
   const board = useSyncExternalStore(subscribe, snapshot, snapshot)
   const workbenchRef = useRef<HTMLElement>(null)
   const filterMenuRef = useRef<HTMLDetailsElement>(null)
-  const [page, setPage] = useState<'board' | 'team' | 'worktime' | 'pr'>('board')
-  const [visitedTabs, setVisitedTabs] = useState({ pr: false, team: false, worktime: false })
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const [page, setPage] = useState<TomatoBoardTab>(initialTab)
+  const [visitedTabs, setVisitedTabs] = useState({
+    pr: initialTab === 'pr',
+    team: initialTab === 'team',
+    worktime: initialTab === 'worktime',
+  })
   const [teamToolbar, setTeamToolbar] = useState<React.ReactNode>(null)
   const [search, setSearch] = useState(readSearch)
   const [blacklist, setBlacklist] = useState(readFilterBlacklist)
@@ -380,6 +448,35 @@ function TomatoBoardPanel({ ctx }: { ctx: Context }) {
     () => ctx.sessions.list.getSnapshot(),
     () => ctx.sessions.list.getSnapshot(),
   )
+  const lastControlSeq = useRef(0)
+
+  useEffect(() => {
+    if (!isAntigravity || board.open) return
+    emit({ open: true, loaded: false, error: null })
+  }, [isAntigravity, board.open])
+
+  useEffect(() => {
+    if (!externalControl || externalControl.seq === lastControlSeq.current) return
+    lastControlSeq.current = externalControl.seq
+    if (externalControl.tab) {
+      const nextTab = externalControl.tab
+      setPage(nextTab)
+      if (nextTab !== 'board') {
+        setVisitedTabs(current => ({ ...current, [nextTab]: true }))
+      }
+    }
+    if (typeof externalControl.search === 'string') {
+      setSearch(externalControl.search)
+      saveSearch(externalControl.search)
+    }
+    if (externalControl.assignee) {
+      const nextAssignee = externalControl.assignee
+      setSelectedAssignee(nextAssignee)
+      void refresh(nextAssignee)
+    } else if (externalControl.refresh) {
+      void refresh(selectedAssignee)
+    }
+  }, [externalControl, selectedAssignee])
 
   useEffect(() => {
     // 用 loaded 而不是 items.length 判断：成功返回空列表时也算加载完成，
@@ -394,7 +491,7 @@ function TomatoBoardPanel({ ctx }: { ctx: Context }) {
       .catch(() => {})
   }, [board.open, directoryVersion])
   useEffect(() => {
-    if (!board.open) return
+    if (!board.open || isAntigravity) return
     // Selection changes cover new sessions and navigation from other entry points.
     // Metadata updates (streaming, titles, unread status) must not dismiss the board.
     let currentSession = ctx.sessions.list.getSnapshot().current
@@ -424,7 +521,7 @@ function TomatoBoardPanel({ ctx }: { ctx: Context }) {
       unsubscribe()
       document.removeEventListener('click', closeOnSessionClick)
     }
-  }, [board.open])
+  }, [board.open, isAntigravity])
   useEffect(() => {
     const closeFilterMenu = (event: PointerEvent) => {
       const menu = filterMenuRef.current
@@ -462,9 +559,13 @@ function TomatoBoardPanel({ ctx }: { ctx: Context }) {
     }
     previous.clear()
   }, [laneOrder])
-  if (!board.open) return null
+  if (!board.open && !isAntigravity) return null
 
   function openItem(item: TomatoItem) {
+    if (onItemSelect) {
+      onItemSelect(item)
+      return
+    }
     const stored = linkedSessionId(item.itemKey)
     const titlePrefix = `[${item.itemKey}]`
     // 只有至少跑过一轮对话的会话才算「已关联」：blank 会话（创建后没跑起来、
@@ -564,196 +665,438 @@ function TomatoBoardPanel({ ctx }: { ctx: Context }) {
     })
   }
 
-  return (
-    <section ref={workbenchRef} className={css.workbench} aria-label="番茄工作台">
-      <header className={css.header}>
-        <div className={css.titleRow}>
-          <h1>番茄工作台</h1>
-          <div className={css.actions}>
-            {page === 'team' && teamToolbar}
-            {page === 'board' && <><label className={css.searchField}>
-              <span aria-hidden="true">⌕</span>
-              <input
-                type="search"
-                value={search}
-                onChange={event => { const value = event.target.value; setSearch(value); saveSearch(value) }}
-                placeholder="搜索标题、编号或类型…"
-                aria-label="搜索标题或 tag"
-              />
-            </label>
-            <details ref={filterMenuRef} className={css.filterMenu}>
-              <summary aria-label="空间、负责人、类型和状态筛选" title="空间、负责人、类型和状态筛选">
-                <span aria-hidden="true">▽</span>
-                {(blacklist.types.size > 0 || blacklist.statuses.size > 0 || blacklist.workspaces.size > 0 || selectedAssignee !== 'currentUser()') && <i />}
-              </summary>
-              <div className={css.filterPopover}>
-                <WorkspaceFilterRow options={workspaceOptions} hidden={blacklist.workspaces} onToggle={value => toggleBlacklist('workspaces', value)} onSetAll={setWorkspaceFilterAll} />
-                <AssigneePicker users={filterDirectory.users} value={selectedAssignee} onChange={value => { setSelectedAssignee(value); void refresh(value) }} />
-                <FilterRow label="类型" options={typeOptions} hidden={blacklist.types} onToggle={value => toggleBlacklist('types', value)} />
-                <FilterRow label="状态" options={statusOptions} hidden={blacklist.statuses} onToggle={value => toggleBlacklist('statuses', value)} />
-              </div>
-            </details>
-            <Button
-              variant="toolbar"
-              size="sm"
-              className={css.headerIconButton}
-              icon={<IconRefresh />}
-              title="刷新番茄事项"
-              aria-label="刷新番茄事项"
-              disabled={board.loading}
-              onClick={() => { void refresh(selectedAssignee); setDirectoryVersion(value => value + 1) }}
-            />
-            </>}
-            <Button
-              variant="toolbar"
-              size="sm"
-              className={css.headerIconButton}
-              icon={<IconClose />}
-              title="关闭番茄工作台"
-              aria-label="关闭番茄工作台"
-              onClick={() => closeWorkbench(ctx)}
+  useEffect(() => {
+    if (!board.open && !isAntigravity) return
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (page === 'board') {
+          event.preventDefault()
+          searchInputRef.current?.focus()
+          searchInputRef.current?.select()
+        }
+      }
+    }
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
+  }, [board.open, isAntigravity, page])
+  return (() => {
+    const activeFilterCount =
+      (blacklist.types.size > 0 ? 1 : 0)
+      + (blacklist.statuses.size > 0 ? 1 : 0)
+      + (blacklist.workspaces.size > 0 ? 1 : 0)
+      + (selectedAssignee !== 'currentUser()' ? 1 : 0)
+    const hasAnyFilter = activeFilterCount > 0 || search.trim().length > 0
+    const selectedAssigneeName = selectedAssignee === 'currentUser()'
+      ? '我负责的'
+      : filterDirectory.users.find(user => user.username === selectedAssignee)?.name ?? selectedAssignee
+    const switchTab = (next: TomatoBoardTab) => {
+      setPage(next)
+      if (next !== 'board') setVisitedTabs(current => ({ ...current, [next]: true }))
+    }
+    const resetAllFilters = () => {
+      setSearch('')
+      saveSearch('')
+      setBlacklist(persistBlacklist({ types: new Set(), statuses: new Set(), workspaces: new Set() }))
+      if (selectedAssignee !== 'currentUser()') {
+        setSelectedAssignee('currentUser()')
+        void refresh('currentUser()')
+      }
+    }
+    const navItems: Array<{ id: TomatoBoardTab; label: string; icon: React.ReactNode; badge?: number }> = [
+      { id: 'board', label: '事项看板', icon: <IconKanban size={16} />, badge: filteredItems.length },
+      { id: 'worktime', label: worktimeText.title, icon: <IconCalendar size={16} /> },
+      { id: 'pr', label: 'PR 助手', icon: <IconGitPullRequest size={16} /> },
+      { id: 'team', label: '团队管理', icon: <IconUsers size={16} /> },
+    ]
+    const tabSubtitle = page === 'board'
+      ? `${filteredItems.length} 项 · ${statuses.length} 个状态列${selectedAssignee !== 'currentUser()' ? ` · ${selectedAssigneeName}` : ''}`
+      : TAB_META[page].subtitle
+
+    const boardControls = (
+      <>
+        <label className={css.searchField}>
+          <IconSearch size={14} className={css.searchIcon} />
+          <input
+            ref={searchInputRef}
+            type="search"
+            value={search}
+            onChange={event => { const value = event.target.value; setSearch(value); saveSearch(value) }}
+            placeholder="搜索标题、编号或类型…"
+            aria-label="搜索标题或 tag"
+          />
+          {search ? (
+            <button
+              type="button"
+              className={css.searchClear}
+              aria-label="清除搜索"
+              onClick={() => { setSearch(''); saveSearch(''); searchInputRef.current?.focus() }}
+            >
+              <IconClearX size={12} />
+            </button>
+          ) : (
+            <kbd className={css.kbd}>⌘K</kbd>
+          )}
+        </label>
+        <details ref={filterMenuRef} className={css.filterMenu}>
+          <summary
+            className={activeFilterCount > 0 ? css.filterTriggerActive : undefined}
+            aria-label="空间、负责人、类型和状态筛选"
+            title="空间、负责人、类型和状态筛选"
+          >
+            <IconSliders size={14} />
+            <span className={css.filterLabel}>筛选</span>
+            {activeFilterCount > 0 && <b className={css.filterBadge}>{activeFilterCount}</b>}
+          </summary>
+          <div className={css.filterPopover}>
+            <WorkspaceFilterRow options={workspaceOptions} hidden={blacklist.workspaces} onToggle={value => toggleBlacklist('workspaces', value)} onSetAll={setWorkspaceFilterAll} />
+            <AssigneePicker users={filterDirectory.users} value={selectedAssignee} onChange={value => { setSelectedAssignee(value); void refresh(value) }} />
+            <FilterRow label="类型" options={typeOptions} hidden={blacklist.types} onToggle={value => toggleBlacklist('types', value)} />
+            <FilterRow label="状态" options={statusOptions} hidden={blacklist.statuses} onToggle={value => toggleBlacklist('statuses', value)} />
+          </div>
+        </details>
+        <Button
+          variant="toolbar"
+          size="sm"
+          className={css.headerIconButton}
+          icon={<IconRefresh size={14} />}
+          title="刷新番茄事项"
+          aria-label="刷新番茄事项"
+          disabled={board.loading}
+          onClick={() => { void refresh(selectedAssignee); setDirectoryVersion(value => value + 1) }}
+        />
+      </>
+    )
+
+    const antigravityTopbarControls = (
+      <>
+        {page === 'team' && teamToolbar}
+        {page === 'board' && boardControls}
+      </>
+    )
+
+    const harnessHeaderControls = (
+      <Button
+        variant="toolbar"
+        size="sm"
+        className={css.headerIconButton}
+        icon={<IconClose size={14} />}
+        title="关闭番茄工作台"
+        aria-label="关闭番茄工作台"
+        onClick={() => closeWorkbench(ctx)}
+      />
+    )
+
+    const contentArea = (
+      <>
+        {visitedTabs.pr && (
+          <div className={css.tabPanel} hidden={page !== 'pr'}>
+            <PrAssistant
+              active={page === 'pr'}
+              ctx={ctx}
+              close={() => closeWorkbench(ctx)}
+              hostMode={hostMode}
+              {...(onManageWorkspaces ? { onManageWorkspaces } : {})}
+              {...(onPrAntigravityAction ? { onAntigravityAction: onPrAntigravityAction } : {})}
             />
           </div>
-        </div>
-        <nav className={css.pageTabs} aria-label="番茄工作台页面">
-          <button type="button" aria-current={page === 'board' ? 'page' : undefined} onClick={() => setPage('board')}>事项看板</button>
-          <button type="button" aria-current={page === 'worktime' ? 'page' : undefined} onClick={() => { setVisitedTabs(current => ({ ...current, worktime: true })); setPage('worktime') }}>{worktimeText.title}</button>
-          <button type="button" aria-current={page === 'pr' ? 'page' : undefined} onClick={() => { setVisitedTabs(current => ({ ...current, pr: true })); setPage('pr') }}>PR 助手</button>
-          <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => { setVisitedTabs(current => ({ ...current, team: true })); setPage('team') }}>团队管理</button>
-        </nav>
-      </header>
-      {visitedTabs.pr && <div className={css.tabPanel} hidden={page !== 'pr'}><PrAssistant active={page === 'pr'} ctx={ctx} close={() => closeWorkbench(ctx)} /></div>}
-      {visitedTabs.team && <div className={css.tabPanel} hidden={page !== 'team'}><TeamManagement active={page === 'team'} toolbarTarget={setTeamToolbar} onOpenItem={openItem} /></div>}
-      {visitedTabs.worktime && <div className={css.tabPanel} hidden={page !== 'worktime'}><Worktime active={page === 'worktime'} key={selectedAssignee} assignee={selectedAssignee} users={filterDirectory.users} onAssigneeChange={value => { setSelectedAssignee(value); void refresh(value) }} onRefresh={() => { void refresh(selectedAssignee) }} /></div>}
-      {page === 'board' ? <>
-      {board.successMessage && <Toast
-        text={board.successMessage}
-        anchor={workbenchRef.current}
-        holdMs={1500}
-        onDone={dismissSuccessMessage}
-      />}
-      {copyNotice && <Toast key={copyNotice.id} text={copyNotice.text} anchor={workbenchRef.current} holdMs={1800} onDone={() => setCopyNotice(null)} />}
-      {board.error && <div className={css.error} role="alert">{board.error}</div>}
-      {board.showingCache && <p className={css.notice} role="status">{board.loading ? '正在显示上次缓存，后台更新中…' : '当前显示上次缓存，刷新成功后会自动更新。'}</p>}
-      {board.loading && board.items.length === 0 && <p className={css.empty} role="status">正在读取事项…</p>}
-      {board.truncated && <p className={css.notice} role="status">事项数量已达配置上限，当前仅展示前 {board.items.length} 条。</p>}
-      <div className={css.board}>
-        {statuses.map(status => {
-          const items = filteredItems
-            .filter(item => item.status === status)
-            // 泳道内卡片按创建时间从新到旧（新创建的排最上面）
-            .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-          return (
-            <section
-              ref={element => { if (element) laneElements.current.set(status, element); else laneElements.current.delete(status) }}
-              className={`${css.lane} ${draggedLane === status ? css.laneDragging : ''} ${dropLane?.status === status ? (dropLane.after ? css.laneDropAfter : css.laneDropBefore) : ''}`}
-              key={status}
-              aria-labelledby={`tomato-lane-${status}`}
-              onDragOver={event => {
-                if (!draggedLane || draggedLane === status) return
-                event.preventDefault()
-                const bounds = event.currentTarget.getBoundingClientRect()
-                setDropLane({ status, after: event.clientX >= bounds.left + bounds.width / 2 })
-              }}
-              onDrop={event => {
-                event.preventDefault()
-                if (draggedLane && dropLane?.status === status) moveLane(draggedLane, status, dropLane.after)
-                setDraggedLane(null)
-                setDropLane(null)
-              }}
-            >
-              <header
-                className={css.laneHeader}
-                draggable
-                title="拖拽调整泳道顺序"
-                  onDragStart={event => {
-                    event.dataTransfer.effectAllowed = 'move'
-                    event.dataTransfer.setData('text/plain', status)
-                    const lane = event.currentTarget.parentElement
-                    if (lane) {
-                      const bounds = lane.getBoundingClientRect()
-                      event.dataTransfer.setDragImage(
-                        lane,
-                        Math.min(Math.max(event.clientX - bounds.left, 0), bounds.width),
-                        Math.min(Math.max(event.clientY - bounds.top, 0), bounds.height),
-                      )
-                    }
-                    setDraggedLane(status)
-                  }}
-                onDragEnd={() => { setDraggedLane(null); setDropLane(null) }}
-              >
-                <h2 id={`tomato-lane-${status}`}>{status}</h2>
-                <span>{items.length}</span>
-              </header>
-              <div className={css.cards}>
-                {items.map(item => (
-                  <article
-                    className={`${css.card} ${mutedItems.has(item.itemKey) ? css.cardMuted : ''}`}
-                    key={item.itemKey}
-                    tabIndex={0}
-                    role="button"
-                    onClick={() => openItem(item)}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        openItem(item)
-                      }
+        )}
+        {visitedTabs.team && (
+          <div className={`${css.tabPanel} ${!isAntigravity ? css.teamTabPanel : ''}`} hidden={page !== 'team'}>
+            {!isAntigravity && teamToolbar ? (
+              <div className={css.boardSubbar}>
+                <span className={css.boardSubbarSummary}>{TAB_META.team.subtitle}</span>
+                <div className={css.actions}>{teamToolbar}</div>
+              </div>
+            ) : null}
+            <TeamManagement active={page === 'team'} toolbarTarget={setTeamToolbar} onOpenItem={openItem} />
+          </div>
+        )}
+        {visitedTabs.worktime && <div className={css.tabPanel} hidden={page !== 'worktime'}><Worktime active={page === 'worktime'} key={selectedAssignee} assignee={selectedAssignee} users={filterDirectory.users} onAssigneeChange={value => { setSelectedAssignee(value); void refresh(value) }} onRefresh={() => { void refresh(selectedAssignee) }} /></div>}
+        {page === 'board' ? (
+          <>
+            {!isAntigravity && (
+              <div className={css.boardSubbar}>
+                <span className={css.boardSubbarSummary}>{tabSubtitle}</span>
+                <div className={css.actions}>{boardControls}</div>
+              </div>
+            )}
+            {board.successMessage && <Toast
+              text={board.successMessage}
+              anchor={workbenchRef.current}
+              holdMs={1500}
+              onDone={dismissSuccessMessage}
+            />}
+            {copyNotice && <Toast key={copyNotice.id} text={copyNotice.text} anchor={workbenchRef.current} holdMs={1800} onDone={() => setCopyNotice(null)} />}
+            {hasAnyFilter && (
+              <div className={css.activeFilterBar} role="status">
+                {selectedAssignee !== 'currentUser()' && (
+                  <button type="button" className={css.activeChip} onClick={() => { setSelectedAssignee('currentUser()'); void refresh('currentUser()') }}>
+                    负责人：{selectedAssigneeName} <IconClearX size={11} />
+                  </button>
+                )}
+                {search.trim() && (
+                  <button type="button" className={css.activeChip} onClick={() => { setSearch(''); saveSearch('') }}>
+                    关键词：{search.trim()} <IconClearX size={11} />
+                  </button>
+                )}
+                {blacklist.types.size > 0 && (
+                  <button type="button" className={css.activeChip} onClick={() => setBlacklist(c => persistBlacklist({ ...c, types: new Set() }))}>
+                    已隐藏类型 {blacklist.types.size} 项 <IconClearX size={11} />
+                  </button>
+                )}
+                {blacklist.statuses.size > 0 && (
+                  <button type="button" className={css.activeChip} onClick={() => setBlacklist(c => persistBlacklist({ ...c, statuses: new Set() }))}>
+                    已隐藏状态 {blacklist.statuses.size} 项 <IconClearX size={11} />
+                  </button>
+                )}
+                {blacklist.workspaces.size > 0 && (
+                  <button type="button" className={css.activeChip} onClick={() => setWorkspaceFilterAll(true)}>
+                    空间 {workspaceOptions.length - blacklist.workspaces.size}/{workspaceOptions.length} <IconClearX size={11} />
+                  </button>
+                )}
+                <button type="button" className={css.resetFilterBtn} onClick={resetAllFilters}>重置全部</button>
+              </div>
+            )}
+            {board.error && <div className={css.error} role="alert">{board.error}</div>}
+            {board.showingCache && (
+              <p className={css.notice} role="status">
+                <span className={`${css.statusDot} ${board.loading ? css.statusDotPulse : css.statusDotWarn}`} />
+                {board.loading ? '正在显示上次缓存，后台同步最新事项中…' : '当前显示上次缓存，刷新成功后会自动更新。'}
+              </p>
+            )}
+            {board.loading && board.items.length === 0 && (
+              <div className={css.emptyState} role="status">
+                <div className={css.spinner} />
+                <p>正在读取番茄事项…</p>
+              </div>
+            )}
+            {board.truncated && <p className={css.notice} role="status">事项数量已达配置上限，当前仅展示前 {board.items.length} 条。</p>}
+            <div className={css.board}>
+              {statuses.map(status => {
+                const items = filteredItems
+                  .filter(item => item.status === status)
+                  .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+                return (
+                  <section
+                    ref={element => { if (element) laneElements.current.set(status, element); else laneElements.current.delete(status) }}
+                    className={`${css.lane} ${draggedLane === status ? css.laneDragging : ''} ${dropLane?.status === status ? (dropLane.after ? css.laneDropAfter : css.laneDropBefore) : ''}`}
+                    key={status}
+                    aria-labelledby={`tomato-lane-${status}`}
+                    onDragOver={event => {
+                      if (!draggedLane || draggedLane === status) return
+                      event.preventDefault()
+                      const bounds = event.currentTarget.getBoundingClientRect()
+                      setDropLane({ status, after: event.clientX >= bounds.left + bounds.width / 2 })
+                    }}
+                    onDrop={event => {
+                      event.preventDefault()
+                      if (draggedLane && dropLane?.status === status) moveLane(draggedLane, status, dropLane.after)
+                      setDraggedLane(null)
+                      setDropLane(null)
                     }}
                   >
-                    <div className={css.cardTopline}>
-                      <div className={css.cardIdentity}>
-                        <span className={css.key}>{item.itemKey}</span>
-                        <Button className={css.copyButton} variant="ghost" size="sm" title="复制事项编号" aria-label={`复制事项编号 ${item.itemKey}`}
-                          onClick={async event => {
-                            event.stopPropagation()
-                            const copied = await writeClipboard(item.itemKey)
-                            dismissSuccessMessage()
-                            setCopyNotice(current => ({ id: (current?.id ?? 0) + 1, text: copied ? `已复制 ${item.itemKey}` : '复制失败，请手动复制事项编号' }))
-                          }}
-                          onKeyDown={event => event.stopPropagation()}>
-                          <IconCopy size={14} />
-                        </Button>
+                    <header
+                      className={css.laneHeader}
+                      draggable
+                      title="拖拽调整泳道顺序"
+                      onDragStart={event => {
+                        event.dataTransfer.effectAllowed = 'move'
+                        event.dataTransfer.setData('text/plain', status)
+                        const lane = event.currentTarget.parentElement
+                        if (lane) {
+                          const bounds = lane.getBoundingClientRect()
+                          event.dataTransfer.setDragImage(
+                            lane,
+                            Math.min(Math.max(event.clientX - bounds.left, 0), bounds.width),
+                            Math.min(Math.max(event.clientY - bounds.top, 0), bounds.height),
+                          )
+                        }
+                        setDraggedLane(status)
+                      }}
+                      onDragEnd={() => { setDraggedLane(null); setDropLane(null) }}
+                    >
+                      <div className={css.laneTitleWrap}>
+                        <span className={css.laneStatusDot} style={{ background: statusDotColor(status) }} />
+                        <h2 id={`tomato-lane-${status}`}>{status}</h2>
                       </div>
-                      <div className={css.cardButtons}>
-                        <Button
-                          className={css.muteButton}
-                          variant="ghost"
-                          size="sm"
-                          title={mutedItems.has(item.itemKey) ? '取消置灰' : '置灰标记'}
-                          aria-label={mutedItems.has(item.itemKey) ? `取消置灰 ${item.itemKey}` : `置灰 ${item.itemKey}`}
-                          aria-pressed={mutedItems.has(item.itemKey)}
-                          onClick={event => {
-                            event.stopPropagation()
-                            toggleMutedItem(item.itemKey)
-                          }}
-                          onKeyDown={event => event.stopPropagation()}
-                        >
-                          ●
-                        </Button>
-                        <TomatoLinkButton itemKey={item.itemKey} tomatoUrl={item.tomatoUrl} />
-                      </div>
+                      <span className={css.laneCount}>{items.length}</span>
+                    </header>
+                    <div className={css.cards}>
+                      {items.map(item => {
+                        const isMuted = mutedItems.has(item.itemKey)
+                        const prio = priorityLabel(item.priority)
+                        const prioColor = priorityTone(prio)
+                        return (
+                          <article
+                            className={`${css.card} ${isMuted ? css.cardMuted : ''}`}
+                            style={{ '--card-tone': typeTone(item.itemType) } as CSSProperties}
+                            key={item.itemKey}
+                            tabIndex={0}
+                            role="button"
+                            onClick={() => openItem(item)}
+                            onKeyDown={event => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault()
+                                openItem(item)
+                              }
+                            }}
+                          >
+                            <div className={css.cardTopline}>
+                              <div className={css.cardIdentity}>
+                                <span className={css.key}>{item.itemKey}</span>
+                                <Button className={css.copyButton} variant="ghost" size="sm" title="复制事项编号" aria-label={`复制事项编号 ${item.itemKey}`}
+                                  onClick={async event => {
+                                    event.stopPropagation()
+                                    const copied = await writeClipboard(item.itemKey)
+                                    dismissSuccessMessage()
+                                    setCopyNotice(current => ({ id: (current?.id ?? 0) + 1, text: copied ? `已复制 ${item.itemKey}` : '复制失败，请手动复制事项编号' }))
+                                  }}
+                                  onKeyDown={event => event.stopPropagation()}>
+                                  <IconCopy size={13} />
+                                </Button>
+                              </div>
+                              <div className={css.cardButtons}>
+                                <Button
+                                  className={css.muteButton}
+                                  variant="ghost"
+                                  size="sm"
+                                  title={isMuted ? '取消置灰' : '置灰标记'}
+                                  aria-label={isMuted ? `取消置灰 ${item.itemKey}` : `置灰 ${item.itemKey}`}
+                                  aria-pressed={isMuted}
+                                  onClick={event => {
+                                    event.stopPropagation()
+                                    toggleMutedItem(item.itemKey)
+                                  }}
+                                  onKeyDown={event => event.stopPropagation()}
+                                >
+                                  {isMuted ? <IconEye size={13} /> : <IconEyeOff size={13} />}
+                                </Button>
+                                <TomatoLinkButton itemKey={item.itemKey} tomatoUrl={item.tomatoUrl} />
+                              </div>
+                            </div>
+                            <strong className={css.cardTitle}>{item.title}</strong>
+                            <div className={css.cardMeta}>
+                              <Tag tone={typeTone(item.itemType)}>{item.itemType}</Tag>
+                              {item.priority && <Tag tone={prioColor} title="优先级">{prio}</Tag>}
+                              {(item.workspaceName || item.workspaceKey) && <Tag title="空间">{item.workspaceName && item.workspaceKey && item.workspaceName !== item.workspaceKey ? item.workspaceName : item.workspaceKey || item.workspaceName}</Tag>}
+                              {item.creator && <span className={css.cardCreator} title="创建人">{item.creator}</span>}
+                            </div>
+                          </article>
+                        )
+                      })}
                     </div>
-                    <strong>{item.title}</strong>
-                    <div className={css.cardMeta}>
-                      <Tag tone={typeTone(item.itemType)}>{item.itemType}</Tag>
-                      {(item.workspaceName || item.workspaceKey) && <Tag title="空间">{item.workspaceName && item.workspaceKey && item.workspaceName !== item.workspaceKey ? `${item.workspaceName} (${item.workspaceKey})` : item.workspaceKey || item.workspaceName}</Tag>}
-                      {item.priority && <Tag title="优先级">{priorityLabel(item.priority)}</Tag>}
-                      {item.creator && <Tag title="创建人">创建 {item.creator}</Tag>}
-                    </div>
-                  </article>
-                ))}
+                  </section>
+                )
+              })}
+              {!board.loading && !board.error && statuses.length === 0 && (
+                <div className={css.emptyState}>
+                  <IconKanban size={28} />
+                  <p>当前没有可显示的番茄事项</p>
+                  {hasAnyFilter && <button type="button" className={css.resetFilterBtn} onClick={resetAllFilters}>重置筛选条件</button>}
+                </div>
+              )}
+            </div>
+          </>
+        ) : null}
+        {board.selectedItem ? <CreateConversationDialog ctx={ctx} item={board.selectedItem} /> : null}
+      </>
+    )
+
+    if (isAntigravity) {
+      return (
+        <section ref={workbenchRef} className={`${css.workbench} ${css.shell}`} aria-label="Tomato Studio">
+          <aside className={css.sidebar}>
+            <div className={css.brand}>
+              <div className={css.brandMark}><IconBrandTomato size={20} /></div>
+              <div className={css.brandText}>
+                <div className={css.brandTitle}>Tomato Studio</div>
+                <div className={css.brandSub}>Gitee Team · 番茄</div>
               </div>
-            </section>
-          )
-        })}
-        {!board.loading && !board.error && statuses.length === 0 && (
-          <div className={css.empty}>当前没有可显示的番茄事项</div>
-        )}
-      </div>
-      </> : null}
-      {board.selectedItem ? <CreateConversationDialog ctx={ctx} item={board.selectedItem} /> : null}
-    </section>
-  )
+            </div>
+            <nav className={css.navList} aria-label="Tomato Studio 导航">
+              {navItems.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`${css.navItem} ${page === item.id ? css.navItemActive : ''}`}
+                  aria-current={page === item.id ? 'page' : undefined}
+                  onClick={() => switchTab(item.id)}
+                >
+                  <span className={css.navIcon}>{item.icon}</span>
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span className={css.navBadge}>{item.badge}</span>
+                  )}
+                </button>
+              ))}
+            </nav>
+            <div className={css.sidebarFooter}>
+              <div className={css.footerRow}>
+                <span>
+                  <span className={`${css.statusDot} ${board.loading || board.showingCache ? css.statusDotWarn : ''}`} />
+                  {board.loading ? '同步中…' : board.showingCache ? '缓存视图' : '已连接番茄'}
+                </span>
+                <kbd className={css.kbd}>⌘K</kbd>
+              </div>
+              <div className={css.footerAssignee} title={selectedAssigneeName}>
+                {selectedAssigneeName}
+              </div>
+            </div>
+          </aside>
+          <div className={css.main}>
+            <header className={css.topbar}>
+              <div className={css.topbarTitleWrap}>
+                <h1>{TAB_META[page].label}</h1>
+                <p className={css.topbarSub}>{tabSubtitle}</p>
+              </div>
+              <div className={css.actions}>{antigravityTopbarControls}</div>
+            </header>
+            <nav className={css.compactNav} aria-label="Tomato Studio 页面">
+              {navItems.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`${css.compactTab} ${page === item.id ? css.compactTabActive : ''}`}
+                  aria-current={page === item.id ? 'page' : undefined}
+                  onClick={() => switchTab(item.id)}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </nav>
+            {contentArea}
+          </div>
+        </section>
+      )
+    }
+
+    return (
+      <section ref={workbenchRef} className={css.workbench} aria-label="番茄工作台">
+        <header className={css.header}>
+          <div className={css.headerBrand}>
+            <div className={css.brandMarkSmall}><IconBrandTomato size={16} /></div>
+            <h1>番茄工作台</h1>
+          </div>
+          <nav className={css.pageTabs} aria-label="番茄工作台页面">
+            {navItems.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={page === item.id ? 'page' : undefined}
+                onClick={() => switchTab(item.id)}
+              >
+                <span className={css.segIcon}>{item.icon}</span>
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+          <div className={css.actions}>{harnessHeaderControls}</div>
+        </header>
+        {contentArea}
+      </section>
+    )
+  })()
 }
 
 const PRIORITY_LABELS: Record<string, string> = {

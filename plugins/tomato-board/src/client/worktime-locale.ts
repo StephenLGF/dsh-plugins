@@ -2,7 +2,7 @@
 export const worktimeText = {
   switchUser: '切换用户', currentUser: '我（当前登录用户）', readOnlyView: '只读',
   title: '任务日历', previous: '前一周', next: '后一周', today: '回到本周', refresh: '刷新记录',
-  personDays: '人天', days: '天',
+  personDays: '人天', days: '天', decreaseHalfDay: '减少 0.5 人天', increaseHalfDay: '增加 0.5 人天',
   cancel: '取消', save: '保存', saving: '正在保存…',
   request: '需求安排', task: 'Task', pending: '待创建', created: '已创建', uncertain: '结果待核对',
   pickTitle: '选择需求', confirmPick: '确定',
@@ -10,7 +10,7 @@ export const worktimeText = {
   rangeIncomplete: '请填写完整的时间段（开始与结束日期）', rangeInvalid: '时间段的结束日期不能早于开始日期',
   rangeHint: '时间段可增删；删除仅移除本地排期，不影响番茄需求和 Task。',
   taskBusy: '当前为只读视图或正在保存，请稍后操作', taskDeleted: 'Task 已移入番茄回收站，需求安排已保留', taskMoved: 'Task 计划日期已同步到番茄', deleteTask: '删除 Task', saveTaskDates: '保存计划日期', taskMoveHint: '可拖动日历上的 Task 改期，也可在此修改计划起止日期；实际工时和人天保持不变。', taskDeleteHint: '确认后此 Task 及其全部后代将移入番茄回收站，需求安排保留。',
-  invalidDrag: '不可放置：开始日期不能晚于结束日期', previewRange: '预览日期范围', requirementSaved: '当前需求时间段已保存', resizeStart: '拖动调整开始日期', resizeEnd: '拖动调整结束日期', taskSyncing: '日历已更新，正在后台同步…', taskRolledBack: '同步未完成，已恢复原来的日历显示',
+  invalidDrag: '不可放置：开始日期不能晚于结束日期', previewRange: '预览日期范围', requirementSaved: '需求时间段及包含的 Task 计划日期已保存', resizeStart: '拖动调整开始日期', resizeEnd: '拖动调整结束日期', taskSyncing: '日历已更新，正在后台同步…', taskRolledBack: '同步未完成，已恢复原来的日历显示',
   start: '开始日期', end: '结束日期', saveRanges: '保存时间段',
   edit: '工时分配', editHint: '每个阶段创建一个直属 Task。标题已结合需求润色，可直接修改。',
   unallocated: '剩余未分配', overAllocate: '阶段合计不能超过剩余可分配人天',

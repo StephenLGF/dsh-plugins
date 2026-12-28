@@ -9,6 +9,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import { IconRefresh } from './icons.tsx'
+import { IconArrowRight, IconChevronLeft, IconFolderGit, IconSearch } from './apple-icons.tsx'
 import css from './pr-assistant.module.css'
 import { readViewCache, writeViewCache } from './view-cache.ts'
 
@@ -659,7 +661,31 @@ function AiReviewDialog({
   )
 }
 
-export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Context; close: () => void; active?: boolean }) {
+export interface PrAntigravityAction {
+  kind: 'review' | 'upgrade-doc' | 'conflict'
+  title: string
+  subtitle: string
+  prompt: string
+  repositoryPath: string
+  pullRequestNumber: number
+  pullRequestUrl: string
+}
+
+export function PrAssistant({
+  ctx,
+  close,
+  active: visible = true,
+  hostMode = 'harness',
+  onManageWorkspaces,
+  onAntigravityAction,
+}: {
+  ctx: Context
+  close: () => void
+  active?: boolean
+  hostMode?: 'harness' | 'antigravity'
+  onManageWorkspaces?: () => void
+  onAntigravityAction?: (action: PrAntigravityAction) => void
+}) {
   const panelRef = useRef<HTMLElement>(null)
   const repositoryGridRef = useRef<HTMLElement>(null)
   const [repositoryScroll, setRepositoryScroll] = useState({ canScroll: false, atStart: true, atEnd: true, current: 1, progress: 0 })
@@ -915,6 +941,19 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
         body: JSON.stringify({ path: selection.repository.localPath, number: selection.pullRequest.number }),
       })
       const preflight = await readApiJson<Omit<ConflictLink, 'sessionId'>>(response)
+      if (hostMode === 'antigravity' && onAntigravityAction) {
+        const link: ConflictLink = { ...preflight, sessionId: '' }
+        onAntigravityAction({
+          kind: 'conflict',
+          title: `处理 PR #${selection.pullRequest.number} 合并冲突`,
+          subtitle: `${selection.repository.repository ?? selection.repository.workspaceTitle} · ${link.sourceBranch} ← ${link.targetBranch}`,
+          prompt: buildConflictPrompt(selection.pullRequest, link),
+          repositoryPath: preflight.path,
+          pullRequestNumber: selection.pullRequest.number,
+          pullRequestUrl: selection.pullRequest.url,
+        })
+        return
+      }
       const sessionId = await ctx.sessions.create({ cwd: preflight.path })
       const catalog = await ctx.remote.session.modelCatalog()
       if (!catalog.ok) throw new Error(`模型列表读取失败：${catalog.error.message}`)
@@ -959,11 +998,35 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
 
   function openAiReview() {
     if (!selection) return
+    if (hostMode === 'antigravity' && detail && onAntigravityAction) {
+      onAntigravityAction({
+        kind: 'review',
+        title: `AI 评审 PR #${selection.pullRequest.number}`,
+        subtitle: `${selection.repository.repository ?? selection.repository.workspaceTitle} · ${selection.pullRequest.title}`,
+        prompt: buildReviewPrompt(selection.repository, selection.pullRequest, detail),
+        repositoryPath: selection.repository.localPath,
+        pullRequestNumber: selection.pullRequest.number,
+        pullRequestUrl: selection.pullRequest.url,
+      })
+      return
+    }
     setReviewDialog('review')
   }
 
   function openUpgradeDoc() {
     if (!selection) return
+    if (hostMode === 'antigravity' && detail && onAntigravityAction) {
+      onAntigravityAction({
+        kind: 'upgrade-doc',
+        title: `生成升级文档 PR #${selection.pullRequest.number}`,
+        subtitle: `${selection.repository.repository ?? selection.repository.workspaceTitle} · ${selection.pullRequest.title}`,
+        prompt: buildUpgradeDocPrompt(selection.repository, selection.pullRequest, detail),
+        repositoryPath: selection.repository.localPath,
+        pullRequestNumber: selection.pullRequest.number,
+        pullRequestUrl: selection.pullRequest.url,
+      })
+      return
+    }
     setReviewDialog('upgrade-doc')
   }
 
@@ -1001,9 +1064,9 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
       <header className={css.header}>
         <div className={css.headerIdentity}>
           <div className={css.titleRow}>
-            {selection && commitView ? <button className={css.titleBack} type="button" aria-label="返回 PR 详情" title="返回 PR 详情" onClick={() => setCommitView(false)}>←</button> : null}
-            {selection && !commitView ? <button className={css.titleBack} type="button" aria-label="返回 PR 列表" title="返回 PR 列表" onClick={() => setSelection(null)}>←</button> : null}
-            <h1>{selection ? (commitView ? `#${selection.pullRequest.number} 按提交查看` : `#${selection.pullRequest.number} PR 详情`) : 'PR 助手'}</h1>
+            {selection && commitView ? <button className={css.titleBack} type="button" aria-label="返回 PR 详情" title="返回 PR 详情" onClick={() => setCommitView(false)}><IconChevronLeft size={15} /></button> : null}
+            {selection && !commitView ? <button className={css.titleBack} type="button" aria-label="返回 PR 列表" title="返回 PR 列表" onClick={() => setSelection(null)}><IconChevronLeft size={15} /></button> : null}
+            {selection ? <h1>{commitView ? `#${selection.pullRequest.number} 按提交查看` : `#${selection.pullRequest.number} PR 详情`}</h1> : null}
           </div>
           <p>{selection ? (commitView ? `${detail?.commits.length ?? 0} 个提交` : selection.repository.repository) : `${healthy} 个代码仓库 · ${total} 个待处理 PR`}</p>
         </div>
@@ -1011,10 +1074,11 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
           {!selection ? (
             <>
               <label className={css.search}>
-                <span aria-hidden="true">⌕</span>
-                <input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索仓库" />
+                <IconSearch size={14} />
+                <input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索仓库…" />
               </label>
-              <button type="button" disabled={loading} onClick={() => void refresh()}>{loading ? '同步中…' : '刷新'}</button>
+              <button type="button" disabled={loading} onClick={() => void refresh()} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><IconRefresh size={13} /><span>{loading ? '同步中…' : '刷新'}</span></button>
+              {hostMode === 'antigravity' && onManageWorkspaces ? <button type="button" onClick={onManageWorkspaces} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><IconFolderGit size={13} /><span>管理仓库</span></button> : null}
               {hiddenRepositories.size ? <button type="button" onClick={() => { setRestoreWorkspaceId(''); setRestoreOpen(true) }}>恢复隐藏 ({hiddenRepositories.size})</button> : null}
             </>
           ) : null}
@@ -1163,8 +1227,9 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
                       {pr.conflictStatus === 'conflicting' ? <span className={css.conflictTag}>冲突</span> : pr.conflictStatus === 'unknown' ? <span className={css.unknownTag}>待检测</span> : null}
                       {pr.sourceBranch || pr.targetBranch ? (
                         <span className={css.branches}>
-                          <span className={css.sourceBranch} title={`来源分支：${pr.sourceBranch || '未知'}`}><b>来源</b><code>{pr.sourceBranch || '未知'}</code></span>
-                          <span className={css.targetBranch} title={`目标分支：${pr.targetBranch || '未知'}`}><b>目标</b><code>{pr.targetBranch || '未知'}</code></span>
+                          <span className={css.sourceBranch} title={`来源分支：${pr.sourceBranch || '未知'}`}><code>{pr.sourceBranch || '未知'}</code></span>
+                          <IconArrowRight size={11} className={css.branchArrow} />
+                          <span className={css.targetBranch} title={`目标分支：${pr.targetBranch || '未知'}`}><code>{pr.targetBranch || '未知'}</code></span>
                         </span>
                       ) : null}
                       <span className={css.meta}>{pr.author || '未知作者'} · {relativeTime(pr.updatedAt)}</span>
@@ -1182,7 +1247,14 @@ export function PrAssistant({ ctx, close, active: visible = true }: { ctx: Conte
             {result.truncated ? <p className={css.notice}>仅显示前 100 个 PR</p> : null}
           </article>
         ))}
-        {!loading && filtered.length === 0 ? <div className={css.noResults}>没有匹配的仓库</div> : null}
+        {!loading && filtered.length === 0 ? (
+          <div className={css.noResults}>
+            <p>{workspaces.items.length === 0 ? '尚未添加本地代码仓库' : '没有匹配的仓库'}</p>
+            {hostMode === 'antigravity' && onManageWorkspaces ? (
+              <button type="button" style={{ marginTop: 12, padding: '6px 14px', borderRadius: 9, border: '0.5px solid rgba(0,122,255,0.3)', background: 'rgba(0,122,255,0.1)', color: '#007aff', cursor: 'pointer', fontWeight: 600 }} onClick={onManageWorkspaces}>管理仓库</button>
+            ) : null}
+          </div>
+        ) : null}
         </main>
         {repositoryScroll.canScroll && filtered.length > 1 ? (
           <nav className={css.repositoryNavigation} aria-label="仓库横向导航">

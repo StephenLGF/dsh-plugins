@@ -104,6 +104,15 @@ export function calendarDragRanges(ranges: Array<{ start: string; end: string }>
   return ranges.map(range => ({ start: addDays(range.start, delta), end: addDays(range.end, delta) }))
 }
 
+/** Explicit half-day stepping: an empty input always becomes 0.5 on the first plus. */
+export function stepHalfDays(value: string, direction: -1 | 1): string {
+  const parsed = Number(value)
+  const current = value.trim() && Number.isFinite(parsed) ? Math.max(0, parsed) : 0
+  const aligned = Math.round(current * 2) / 2
+  const next = Math.max(0, Math.round((aligned + direction * .5) * 2) / 2)
+  return next ? String(next) : ''
+}
+
 /** Creation metadata is discovered from the story and current Task screen. */
 export interface WorktimeMetadata {
   project: string

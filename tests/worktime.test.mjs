@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { apply } from '../plugins/tomato-board/lib/index.js'
-import { allocateTasks, allocateGroupTasks, availableWorktimeSlots, applyRequirementChange, applyTaskChange, calendarDragAllowed, calendarDragRanges, calendarStart, taskTitle } from '../plugins/tomato-board/src/worktime-model.ts'
+import { allocateTasks, allocateGroupTasks, availableWorktimeSlots, applyRequirementChange, applyTaskChange, calendarDragAllowed, calendarDragRanges, calendarStart, stepHalfDays, taskTitle } from '../plugins/tomato-board/src/worktime-model.ts'
 import { resolveCliExecutable } from '../plugins/tomato-board/src/cli-path.ts'
 
 test('calendar spans five Saturday-based weeks and allocates fractional stages without losing days', () => {
@@ -23,6 +23,15 @@ test('calendar spans five Saturday-based weeks and allocates fractional stages w
   assert.match(taskTitle('Insight高级仪表盘支持订阅与智能订阅-前端', 'develop'), /实现.*高级仪表盘.*订阅.*集成/)
 })
 
+test('explicit half-day controls start at 0.5 and never double the first increment', () => {
+  assert.equal(stepHalfDays('', 1), '0.5')
+  assert.equal(stepHalfDays('0.5', 1), '1')
+  assert.equal(stepHalfDays('1', 1), '1.5')
+  assert.equal(stepHalfDays('0.5', -1), '')
+  assert.equal(stepHalfDays('', -1), '')
+  assert.equal(stepHalfDays('3', -1), '2.5')
+})
+
 test('resolves the CLI without depending on the developer machine PATH', async t => {
   const home = await mkdtemp(join(tmpdir(), 'tomato-cli-path-'))
   t.after(() => rm(home, { recursive: true, force: true }))
@@ -35,11 +44,11 @@ test('resolves the CLI without depending on the developer machine PATH', async t
   assert.throws(() => resolveCliExecutable('missing-tomato-cli-test', '', home), /找不到/)
 })
 
-async function setup(t, { failSecond = false, failFirst = false, requiredActualFinish = false, failRead = false, failEdit = false, failEditAt = 0, storyOwner = 'owner1', projectLabel = '产品项目', sprint, dropSprint = false, rejectCosts = [], templates = null } = {}) {
+async function setup(t, { failSecond = false, failFirst = false, requiredActualFinish = false, failRead = false, failEdit = false, failEditAt = 0, storyOwner = 'owner1', projectLabel = '产品项目', sprint, dropSprint = false, rejectCosts = [], templates = null, defaultActual = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'tomato-worktime-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const db = join(dir, 'cli.json')
-  await writeFile(db, JSON.stringify({ created: [], failSecond, failFirst, failRead, failEdit, failEditAt, rejectCosts, templates }))
+  await writeFile(db, JSON.stringify({ created: [], failSecond, failFirst, failRead, failEdit, failEditAt, rejectCosts, templates, defaultActual }))
   const executable = join(dir, 'gitee')
   await writeFile(executable, `#!${process.execPath}
 import fs from 'node:fs';
@@ -51,7 +60,7 @@ if(args[1]==='user') result={userId:'owner1',username:'owner',nickname:'负责�
 else if(args[1]==='field') result=[field('view_project','所属项目',['产品项目']),field('Dropdown2','工时成本归属',['主线产品','售后']),field('suoshutuandui','所属团队',['Insight团队']),field('Dropdown_task','任务分类',['软件开发','修复BUG','售后支持','事物任务']),field('assignee','负责人',[]),field('qiwangwanchengriqi','计划完成时间',[]),{key:'ActualFinishTime',name:'实际完成时间',required:${requiredActualFinish},property:{range:[1792080000000,1792684800000]}}];
 else if(args[2]==='search') { const iql=arg('--iql'); const byCost=(iql.match(/Dropdown2 = "([^"]*)"/)||[])[1]; result=iql.includes('ancestors in')?{count:state.created.length,items:state.created}:iql.includes('view_project =')&&Array.isArray(state.templates)?{count:state.templates.length,items:state.templates.filter(item=>!byCost||(item.values&&item.values.Dropdown2&&item.values.Dropdown2[0])===byCost)}:{count:1,items:[{key:'Task-old',values:{Dropdown2:['主线产品'],suoshutuandui:['Insight团队']}}]}; }
 else if(args[2]==='view') { if(args[3]!=='Story-1'&&state.failRead){state.failRead=false;fs.writeFileSync(db,JSON.stringify(state));process.exit(2)} result=args[3]==='Story-1'?story:state.created.find(x=>x.key===args[3]); if(args[3]!=='Story-1'&&result?.values.sprint)result={...result,values:{...result.values,sprint:result.values.sprint.map(id=>({objectId:id,value:id,label:'迭代名称'}))}}; }
-else if(args[2]==='create') { state.attempts=(state.attempts||0)+1; fs.writeFileSync(db,JSON.stringify(state)); if(state.failFirst&&state.attempts===1)process.exit(2); const draft=JSON.parse(arg('--values')); if(Array.isArray(state.rejectCosts)&&state.rejectCosts.includes(draft.Dropdown2&&draft.Dropdown2[0])){console.error('Error: [工时成本归属] 数据不符合级联条件');process.exit(2)} if(state.failSecond&&state.created.length===1)process.exit(2); const item={key:'Task-'+(state.created.length+1),itemType:{name:'Task'},name:arg('--title'),ancestors:[{objectId:'story1'}],values:draft};if(item.values.sprint&&(!Array.isArray(item.values.sprint)||item.values.sprint.some(id=>typeof id!=='string'))){console.error('迭代数据格式错误');process.exit(2)}if(${dropSprint})delete item.values.sprint;state.created.push(item);fs.writeFileSync(db,JSON.stringify(state));result={itemKey:item.key}; }
+else if(args[2]==='create') { state.attempts=(state.attempts||0)+1; fs.writeFileSync(db,JSON.stringify(state)); if(state.failFirst&&state.attempts===1)process.exit(2); const draft=JSON.parse(arg('--values')); if(Array.isArray(state.rejectCosts)&&state.rejectCosts.includes(draft.Dropdown2&&draft.Dropdown2[0])){console.error('Error: [工时成本归属] 数据不符合级联条件');process.exit(2)} if(state.failSecond&&state.created.length===1)process.exit(2); const item={key:'Task-'+(state.created.length+1),itemType:{name:'Task'},name:arg('--title'),ancestors:[{objectId:'story1'}],values:draft};if(item.values.sprint&&(!Array.isArray(item.values.sprint)||item.values.sprint.some(id=>typeof id!=='string'))){console.error('迭代数据格式错误');process.exit(2)}if(${dropSprint})delete item.values.sprint;if(state.defaultActual&&item.values.ActualFinishTime===undefined){item.values.StartDate=1792080000000;item.values.ActualFinishTime=1792684800000;item.values.StoryPoint1=item.values.planStoryPoint}state.created.push(item);fs.writeFileSync(db,JSON.stringify(state));result={itemKey:item.key}; }
 else if(args[2]==='edit') { state.edits=(state.edits||0)+1;fs.writeFileSync(db,JSON.stringify(state));if(state.failEdit||state.failEditAt===state.edits)process.exit(2);const item=state.created.find(x=>x.key===args[3]);Object.assign(item.values,JSON.parse(arg('--values')));fs.writeFileSync(db,JSON.stringify(state));result={success:true}; }
 else if(args[2]==='delete') { state.deleted=[...(state.deleted||[]),args[3]];state.created=state.created.filter(x=>x.key!==args[3]);fs.writeFileSync(db,JSON.stringify(state));result={success:true}; }
 else process.exit(3);
@@ -232,29 +241,52 @@ test('date-range previews include the entire range across weeks and keep the opp
   ])
 })
 
-test('moves and resizes a single requirement range without changing Task dates or making remote edits', async t => {
+test('moving and resizing a requirement range also synchronizes contained Task plan dates', async t => {
   const { request, dataFile, db } = await setup(t)
   await request('/api/tomato-board/worktime/unit', unit)
   await request('/api/tomato-board/worktime/create', create(1))
   const result = await request('/api/tomato-board/worktime/requirement', {
     itemKey: unit.itemKey, id: unit.id, action: 'move', delta: 7, units: [{ id: unit.id, revision: 2 }],
   })
-  assert.equal(result.status, 200)
+  assert.equal(result.status, 200, result.body.error)
   const moved = result.body.units[0]
   assert.equal(moved.start, '2026-10-23')
   assert.equal(moved.end, '2026-10-25')
-  assert.deepEqual(moved.tasks.map(task => task.start), ['2026-10-16', '2026-10-17'])
+  assert.deepEqual(moved.tasks.map(task => [task.start, task.end]), [['2026-10-23', '2026-10-23'], ['2026-10-24', '2026-10-25']])
   const remote = JSON.parse(await readFile(db, 'utf8'))
-  assert.equal(new Date(remote.created[1].values.DateSDate + 8 * 3600000).toISOString().slice(0, 10), '2026-10-17')
+  assert.equal(new Date(remote.created[1].values.DateSDate + 8 * 3600000).toISOString().slice(0, 10), '2026-10-24')
   const resized = await request('/api/tomato-board/worktime/requirement', {
-    itemKey: unit.itemKey, id: unit.id, action: 'resize', start: '2026-10-22', end: '2026-10-27', units: [{ id: unit.id, revision: moved.revision }],
+    itemKey: unit.itemKey, id: unit.id, action: 'resize', start: '2026-10-24', end: '2026-10-27', units: [{ id: unit.id, revision: moved.revision }],
   })
-  assert.equal(resized.status, 200)
+  assert.equal(resized.status, 200, resized.body.error)
   const saved = JSON.parse(await readFile(dataFile, 'utf8'))
-  assert.equal(saved.units[0].start, '2026-10-22')
+  assert.equal(saved.units[0].start, '2026-10-24')
   assert.equal(saved.units[0].end, '2026-10-27')
-  assert.deepEqual(saved.units[0].tasks, moved.tasks)
-  assert.equal(JSON.parse(await readFile(db, 'utf8')).edits, undefined)
+  assert.deepEqual(saved.units[0].tasks.map(task => [task.start, task.end, task.days]), [['2026-10-24', '2026-10-24', 1], ['2026-10-24', '2026-10-25', 2]])
+  const after = JSON.parse(await readFile(db, 'utf8'))
+  assert.equal(after.edits, 3)
+  assert.equal(new Date(after.created[1].values.DateSDate + 8 * 3600000).toISOString().slice(0, 10), '2026-10-24')
+  assert.deepEqual(after.created.map(task => task.values.planStoryPoint), [1, 2])
+})
+
+test('a partial requirement move records completed Task writes and leaves the range unchanged', async t => {
+  const { request, dataFile, db } = await setup(t, { failEditAt: 2 })
+  await request('/api/tomato-board/worktime/unit', unit)
+  await request('/api/tomato-board/worktime/create', create(1))
+  const result = await request('/api/tomato-board/worktime/requirement', {
+    itemKey: unit.itemKey, id: unit.id, action: 'move', delta: 7, units: [{ id: unit.id, revision: 2 }],
+  })
+  assert.equal(result.status, 400)
+  assert.match(result.body.error, /需求时间段未保存/)
+  const saved = JSON.parse(await readFile(dataFile, 'utf8'))
+  assert.equal(saved.units[0].start, unit.start)
+  assert.equal(saved.units[0].end, unit.end)
+  assert.deepEqual(saved.units[0].tasks.map(task => task.start), ['2026-10-23', '2026-10-17'])
+  assert.deepEqual(saved.taskOperations.map(operation => operation.itemKey), ['Task-2'])
+  const remote = JSON.parse(await readFile(db, 'utf8'))
+  assert.equal(remote.edits, 2)
+  assert.equal(new Date(remote.created[0].values.DateSDate + 8 * 3600000).toISOString().slice(0, 10), '2026-10-23')
+  assert.equal(new Date(remote.created[1].values.DateSDate + 8 * 3600000).toISOString().slice(0, 10), '2026-10-17')
 })
 
 test('moving one range leaves sibling ranges and all their Tasks unchanged, even when remote edits are unavailable', async t => {
@@ -450,6 +482,23 @@ test('rejects cross-site writes, stale revisions, person-day mismatch and out-of
   assert.equal(blocked.status, 400)
   assert.match(blocked.body.error, /实际完成时间允许范围为 2026-10-16～2026-10-23/)
   assert.equal(JSON.parse(await readFile(strict.db, 'utf8')).created.length, 0)
+})
+
+test('creation clears Tomato default actual dates when the planned actual finish is out of range', async t => {
+  const { request, db } = await setup(t, { defaultActual: true })
+  await request('/api/tomato-board/worktime/unit', { id: 'unit-default-actual', itemKey: 'Story-1', start: '2026-10-26', end: '2026-10-28' })
+  const result = await request('/api/tomato-board/worktime/create', {
+    units: [{ id: 'unit-default-actual', revision: 1 }], cost: '主线产品', team: 'Insight团队', category: '软件开发',
+    tasks: [{ stage: 'develop', title: '实现三天功能', days: 3 }],
+  })
+  assert.equal(result.status, 200, result.body.error)
+  assert.match(result.body.notice, /已清理番茄自动填入的默认值/)
+  const remote = JSON.parse(await readFile(db, 'utf8'))
+  assert.equal(remote.edits, 1)
+  assert.equal(remote.created[0].values.StartDate, null)
+  assert.equal(remote.created[0].values.ActualFinishTime, null)
+  assert.equal(remote.created[0].values.StoryPoint1, null)
+  assert.equal(remote.created[0].values.planStoryPoint, 3)
 })
 
 test('allocates one requirement plan across every date range, skipping unallocated stages', async t => {

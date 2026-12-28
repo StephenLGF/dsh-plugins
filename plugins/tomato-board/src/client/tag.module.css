@@ -1,33 +1,35 @@
-/* Shared tag chip: neutral by default, tinted via --tag-tone (type tags only).
+/* Shared Apple HIG pill capsule: neutral by default, tinted via --tag-tone (type tags only).
  *
  * The themable trio (border/text/background) is declared once on .tag via
  * custom properties and re-pointed by .toned. The interactive .toggle variant
  * therefore never re-declares color properties — its doubled selector
  * (author-button hardening) cannot out-specify .toned and swallow the tint. */
 .tag {
-  --tag-border-color: color-mix(in srgb, var(--dsw-alias-border-l2) 82%, transparent);
-  --tag-text-color: var(--dsw-alias-label-secondary);
-  --tag-bg-color: color-mix(in srgb, var(--dsw-alias-bg-overlay) 46%, transparent);
+  --tag-border-color: color-mix(in srgb, var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.09)) 85%, transparent);
+  --tag-text-color: var(--dsw-alias-label-secondary, #6e6e73);
+  --tag-bg-color: color-mix(in srgb, var(--dsw-alias-bg-overlay, rgba(118, 118, 128, 0.09)) 58%, transparent);
   --tag-weight: 550;
   flex: 0 0 auto;
   max-width: 100%;
   padding: 2px 9px;
   overflow-wrap: anywhere;
-  border: 1px solid var(--tag-border-color);
+  border: 0.5px solid var(--tag-border-color);
   border-radius: 999px;
   color: var(--tag-text-color);
   background: var(--tag-bg-color);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: var(--tag-weight);
   line-height: 1.4;
+  letter-spacing: -0.005em;
   white-space: normal;
+  transition: background 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .toned {
-  --tag-border-color: color-mix(in srgb, var(--tag-tone) 38%, transparent);
+  --tag-border-color: color-mix(in srgb, var(--tag-tone) 30%, transparent);
   --tag-text-color: var(--tag-tone);
-  --tag-bg-color: color-mix(in srgb, var(--tag-tone) 13%, transparent);
-  --tag-weight: 700;
+  --tag-bg-color: color-mix(in srgb, var(--tag-tone) 12%, transparent);
+  --tag-weight: 600;
 }
 
 /* Interactive variant (filter chips): layout/button mechanics only. Color,
@@ -37,17 +39,33 @@
   display: inline-flex;
   align-items: center;
   min-height: 26px;
-  padding: 2px 10px;
+  padding: 2px 11px;
   cursor: pointer;
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: var(--tag-weight);
   line-height: 1.4;
 }
 
-.tag.toggle:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.tag.toned.toggle:hover { background: color-mix(in srgb, var(--tag-tone) 18%, transparent); }
-.tag.toggle:focus-visible { outline: 2px solid var(--tag-tone, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.tag.toggle:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(118, 118, 128, 0.14));
+}
+
+.tag.toggle:active {
+  transform: scale(0.97);
+}
+
+.tag.toned.toggle:hover {
+  background: color-mix(in srgb, var(--tag-tone) 18%, transparent);
+}
+
+.tag.toggle:focus-visible {
+  outline: 2px solid var(--tag-tone, var(--dsw-alias-state-business-primary, #007aff));
+  outline-offset: 2px;
+}
 
 /* Deselected filter chip: dimmed rather than recolored. */
-.off { opacity: .5; filter: saturate(.55); }
+.off {
+  opacity: 0.46;
+  filter: saturate(0.45);
+}

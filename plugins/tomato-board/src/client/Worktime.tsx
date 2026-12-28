@@ -4,8 +4,10 @@ import type { CSSProperties, DragEvent } from 'react'
 import { Modal, Button, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TomatoItem } from './TomatoBoard'
 import type { WorktimeMetadata, WorktimeUnit, WorktimeTaskChange, WorktimeRequirementChange } from '../worktime-model.ts'
-import { addDays, applyRequirementChange, applyTaskChange, calendarDragAllowed, calendarDragRanges, calendarStart, dateKey, datesBetween, availableWorktimeSlots, taskTitle, unitDates, unitHasCreatedTasks } from '../worktime-model.ts'
+import { addDays, applyRequirementChange, applyTaskChange, calendarDragAllowed, calendarDragRanges, calendarStart, dateKey, datesBetween, availableWorktimeSlots, stepHalfDays, taskTitle, unitDates, unitHasCreatedTasks } from '../worktime-model.ts'
 import { worktimeText as t } from './worktime-locale.ts'
+import { IconRefresh } from './icons.tsx'
+import { IconChevronLeft, IconChevronRight, IconSparkles } from './apple-icons.tsx'
 import { AssigneePicker } from './AssigneePicker.tsx'
 import { TaskBugs } from './TaskBugs.tsx'
 import { TomatoLinkButton } from './TomatoLinkButton.tsx'
@@ -240,7 +242,7 @@ export function Worktime({ active = true, assignee, users, onAssigneeChange, onR
       const data = await api<{ units: WorktimeUnit[] }>('/requirement', { ...change, itemKey: unit.itemKey,
         units: [{ id: unit.id, revision: unit.revision }] })
       setUnits(data.units); setMessage(t.requirementSaved); setVersion(value => value + 1); onRefresh()
-    } catch (error) { setMessage(''); setError(`${t.taskRolledBack}：${errorText(error)}`) }
+    } catch (error) { setVersion(value => value + 1); onRefresh(); setMessage(''); setError(`${t.taskRolledBack}：${errorText(error)}`) }
     finally {
       readEpoch.current += 1; mutationPending.current = false
       setRequirementChange(null); setSaving(false)
@@ -339,15 +341,17 @@ export function Worktime({ active = true, assignee, users, onAssigneeChange, onR
     {active && reporting && <TaskReport request={api} onClose={() => setReporting(false)} onSaved={() => { setVersion(v => v + 1); onRefresh() }} onNotify={notify} />}
     {active && notification && <Toast key={notification.id} text={notification.text} anchor={pageRef.current} holdMs={notification.error ? 5000 : 2000} onDone={dismissNotification} />}
     <div className={css.toolbar}>
-      <div className={css.period}><h2>{start.replaceAll('-', '.')} <span>—</span> {end.replaceAll('-', '.')}</h2><div className={css.legend}><span className={css.storyDot} />{t.request}<span className={css.taskDot} />{t.task}<span className={css.trackingDot} />跟踪任务{!readOnly && <small>{t.dayPickHint}</small>}</div></div>
+      <div className={css.period}><h2>{start.replaceAll('-', '.')} <span>—</span> {end.replaceAll('-', '.')}</h2><div className={css.legend}><span className={css.legendChip}><i className={css.storyDot} />{t.request}</span><span className={css.legendChip}><i className={css.taskDot} />{t.task}</span><span className={css.legendChip}><i className={css.trackingDot} />跟踪任务</span>{!readOnly && <small>{t.dayPickHint}</small>}</div></div>
       <div className={css.navigation}>
         <AssigneePicker users={users} value={assignee} onChange={onAssigneeChange} label={null} className={css.userPicker!} currentUserName={t.currentUser} ariaLabel={t.switchUser} />
         {readOnly && <span className={css.readOnlyTag}>{t.readOnlyView}</span>}
-        <button type="button" aria-label={t.previous} onClick={() => setAnchor(addDays(anchor, -7))}>‹</button>
-        <button type="button" onClick={() => setAnchor(todayKey())}>{t.today}</button>
-        <button type="button" aria-label={t.next} onClick={() => setAnchor(addDays(anchor, 7))}>›</button>
-        <button type="button" disabled={loading} onClick={() => { setVersion(v => v + 1); onRefresh() }}>{loading ? t.loading : t.refresh}</button>
-        {!readOnly && <button type="button" disabled={saving} onClick={() => setReporting(true)}>一键报工</button>}
+        <div className={css.navSegment} role="group" aria-label="日历翻周">
+          <button type="button" className={css.navSegmentBtn} aria-label={t.previous} title={t.previous} onClick={() => setAnchor(addDays(anchor, -7))}><IconChevronLeft size={14} /></button>
+          <button type="button" className={css.navSegmentBtn} onClick={() => setAnchor(todayKey())}>{t.today}</button>
+          <button type="button" className={css.navSegmentBtn} aria-label={t.next} title={t.next} onClick={() => setAnchor(addDays(anchor, 7))}><IconChevronRight size={14} /></button>
+        </div>
+        <button type="button" className={css.navIconBtn} disabled={loading} title={loading ? t.loading : t.refresh} aria-label={t.refresh} onClick={() => { setVersion(v => v + 1); onRefresh() }}><IconRefresh size={14} /></button>
+        {!readOnly && <button type="button" className={css.reportCta} disabled={saving} onClick={() => setReporting(true)}><IconSparkles size={13} /><span>一键报工</span></button>}
       </div>
     </div>
     {historyError && <p role="status" className={css.notice}>{historyError}</p>}
@@ -361,7 +365,7 @@ export function Worktime({ active = true, assignee, users, onAssigneeChange, onR
           const laneCount = bars.reduce((count, bar) => Math.max(count, bar.lane + 1), 0)
           return <div className={css.week} key={weekDates[0]}>
             <div className={css.weekScroll} role="region" aria-label={`${weekDates[0]} — ${weekDates[6]}`} tabIndex={0}>
-            <div className={css.weekContent} style={{ height: `${34 + laneCount * 23}px` }}
+            <div className={css.weekContent} style={{ height: `${36 + laneCount * 26}px` }}
             onDragOver={event => { if (!draggedTask.current || readOnly || saving) return; event.preventDefault(); const day = weekDropDay(event, weekDates); event.dataTransfer.dropEffect = calendarDragAllowed(draggedTask.current.task ?? draggedTask.current.unit!, draggedTask.current.edge, day) ? 'move' : 'none'; updateDragPreview(day) }}
             onDrop={event => { if (!draggedTask.current || readOnly || saving) return; event.preventDefault(); event.stopPropagation(); void dropTask(weekDropDay(event, weekDates)) }}>
             {weekDates.map((day, di) => {
@@ -419,6 +423,25 @@ export function Worktime({ active = true, assignee, users, onAssigneeChange, onR
   </div>
 }
 
+/** Native number spinners step from an empty 0.5-min input to 1 in Chromium. */
+function HalfDayInput({ id, label, value, disabled, onChange }: { id: string; label: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
+  const step = (direction: -1 | 1) => onChange(stepHalfDays(value, direction))
+  return <div className={css.stageInput}><label htmlFor={id}>{label}</label><div className={css.halfDayStepper}>
+    <button type="button" disabled={disabled || !value} aria-label={`${label}${t.decreaseHalfDay}`} onClick={() => step(-1)}>−</button>
+    <input id={id} type="number" min="0" step="0.5" inputMode="decimal" placeholder="0" disabled={disabled} aria-label={`${label} ${t.personDays}`} value={value}
+      onChange={event => onChange(event.target.value)} onKeyDown={event => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+        event.preventDefault(); step(event.key === 'ArrowUp' ? 1 : -1)
+      }} />
+    <button type="button" disabled={disabled} aria-label={`${label}${t.increaseHalfDay}`} onClick={() => step(1)}>＋</button>
+  </div></div>
+}
+
+type CategoryState = { categories: string[]; observed: string[]; testCategories: string[] }
+const META_CACHE_TTL_MS = 60_000
+const metaCache = new Map<string, { expiresAt: number; data: WorktimeMetadata }>()
+const categoryCache = new Map<string, { expiresAt: number; data: CategoryState }>()
+
 /** One requirement is one plan: every date range it owns is allocated together. */
 function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchivedUnits, onClose, onSaved }: { itemKey: string; units: WorktimeUnit[]; archivedUnits: WorktimeUnit[]; onClose: () => void; onSaved: (notice?: string) => void }) {
   const [units, setUnits] = useState(initialUnits)
@@ -426,16 +449,22 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
   const historyUnits = [...units, ...archivedUnits.filter(unit => unit.itemKey === itemKey)]
   const title = units[0]?.title || itemKey
   const savedUnits = useRef(units)
-  const [meta, setMeta] = useState<WorktimeMetadata | null>(null)
+  const userEditedRangesRef = useRef(false)
+  const cachedMeta = (() => {
+    const hit = metaCache.get(itemKey)
+    return hit && hit.expiresAt > Date.now() ? hit.data : null
+  })()
+  const [meta, setMeta] = useState<WorktimeMetadata | null>(cachedMeta)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(true)
-  const [cost, setCost] = useState(units[0]?.cost || '')
-  const [team, setTeam] = useState(units[0]?.team || '')
+  const [submitting, setSubmitting] = useState(false)
+  const [syncingTasks, setSyncingTasks] = useState(true)
+  const [cost, setCost] = useState(units[0]?.cost || cachedMeta?.suggestedCost || '')
+  const [team, setTeam] = useState(units[0]?.team || cachedMeta?.suggestedTeam || '')
   const [category, setCategory] = useState(units[0]?.category || '')
   const [testCategory, setTestCategory] = useState('')
-  const [categoryState, setCategoryState] = useState<{ categories: string[]; observed: string[]; testCategories: string[] } | null>(null)
+  const [categoryState, setCategoryState] = useState<CategoryState | null>(null)
   const [ranges, setRanges] = useState<RangeDraft[]>(() => units.map(unit => ({ key: unit.id, id: unit.id, revision: unit.revision, start: unit.start, end: unit.end, locked: unitHasCreatedTasks(unit, units) })))
-  // Prefill unsent drafts only; confirmed Tasks are shown separately.
+  // Prefill unsent drafts only; confirmed Tasks are shown on the calendar outside.
   const [drafts, setDrafts] = useState(() => Object.fromEntries(stages.map(stage => {
     return [stage, { days: '', title: taskTitle(title, stage) }]
   })) as Record<Stage, { days: string; title: string }>)
@@ -460,26 +489,54 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
   const over = total > count + 1e-6
   useEffect(() => {
     const controller = new AbortController()
-    void Promise.all([
-      api<WorktimeMetadata>(`/metadata?itemKey=${encodeURIComponent(itemKey)}`, undefined, controller.signal),
-      api<{ units: WorktimeUnit[]; archivedUnits?: WorktimeUnit[] }>(`?itemKey=${encodeURIComponent(itemKey)}`, undefined, controller.signal),
-    ]).then(([data, snapshot]) => {
-      if (controller.signal.aborted) return
-      setUnits(snapshot.units); setArchivedUnits(snapshot.archivedUnits ?? []); savedUnits.current = snapshot.units
-      setRanges(snapshot.units.map(unit => ({ key: unit.id, id: unit.id, revision: unit.revision, start: unit.start, end: unit.end, locked: unitHasCreatedTasks(unit, snapshot.units) })))
-      setMeta(data); setCost(current => current || data.suggestedCost); setTeam(current => current || data.suggestedTeam)
-    }).catch(error => { if (!controller.signal.aborted) setError(errorText(error)) }).finally(() => { if (!controller.signal.aborted) setBusy(false) })
+    const hit = metaCache.get(itemKey)
+    if (!hit || hit.expiresAt <= Date.now()) {
+      void api<WorktimeMetadata>(`/metadata?itemKey=${encodeURIComponent(itemKey)}`, undefined, controller.signal)
+        .then(data => {
+          if (controller.signal.aborted) return
+          metaCache.set(itemKey, { expiresAt: Date.now() + META_CACHE_TTL_MS, data })
+          setMeta(data); setCost(current => current || data.suggestedCost); setTeam(current => current || data.suggestedTeam)
+        })
+        .catch(error => { if (!controller.signal.aborted) setError(errorText(error)) })
+    }
+    setSyncingTasks(true)
+    void api<{ units: WorktimeUnit[]; archivedUnits?: WorktimeUnit[] }>(`?itemKey=${encodeURIComponent(itemKey)}`, undefined, controller.signal)
+      .then(snapshot => {
+        if (controller.signal.aborted) return
+        setUnits(snapshot.units); setArchivedUnits(snapshot.archivedUnits ?? []); savedUnits.current = snapshot.units
+        const lockedById = new Map(snapshot.units.map(unit => [unit.id, { locked: unitHasCreatedTasks(unit, snapshot.units), revision: unit.revision }]))
+        if (!userEditedRangesRef.current) {
+          setRanges(snapshot.units.map(unit => ({ key: unit.id, id: unit.id, revision: unit.revision, start: unit.start, end: unit.end, locked: lockedById.get(unit.id)?.locked })))
+        } else {
+          // Preserve edits the user already typed while only refreshing lock/revision state.
+          setRanges(current => current.map(range => {
+            const info = range.id ? lockedById.get(range.id) : undefined
+            return info ? { ...range, revision: info.revision, locked: info.locked } : range
+          }))
+        }
+      })
+      .catch(error => { if (!controller.signal.aborted) setError(errorText(error)) })
+      .finally(() => { if (!controller.signal.aborted) setSyncingTasks(false) })
     return () => controller.abort()
   }, [itemKey, title])
   // Task categories follow the selected cost attribution, so they are read from
   // Tomato whenever that cost changes instead of using a fixed shortlist.
   useEffect(() => {
     if (!meta) return
+    const cacheKey = `${itemKey}\0${cost}`
+    const hit = categoryCache.get(cacheKey)
+    if (hit && hit.expiresAt > Date.now()) {
+      setCategoryState(hit.data)
+      return
+    }
     const controller = new AbortController()
-    void api<{ categories: string[]; observed: string[]; testCategories: string[] }>(
+    void api<CategoryState>(
       `/categories?itemKey=${encodeURIComponent(itemKey)}&cost=${encodeURIComponent(cost)}`, undefined, controller.signal,
-    ).then(data => { if (!controller.signal.aborted) setCategoryState(data) })
-      .catch(() => { if (!controller.signal.aborted) setCategoryState(null) })
+    ).then(data => {
+      if (controller.signal.aborted) return
+      categoryCache.set(cacheKey, { expiresAt: Date.now() + META_CACHE_TTL_MS, data })
+      setCategoryState(data)
+    }).catch(() => { if (!controller.signal.aborted) setCategoryState(null) })
     return () => controller.abort()
   }, [itemKey, cost, meta])
   const categoryChoices = useMemo(() => categoryState?.categories.length ? categoryState.categories : (meta?.categories ?? []), [categoryState, meta])
@@ -493,7 +550,8 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
   const inputTasks = stages.filter(stage => Number(drafts[stage].days) > 0).map(stage => ({ stage, days: Number(drafts[stage].days), title: drafts[stage].title }))
   const createBlockReasons = [
     !rangeCount && '请添加时间段',
-    rangeCount > 0 && count <= 0 && '当前没有剩余可分配人天，请增加时间段',
+    rangeCount > 0 && count <= 0 && (syncingTasks ? '正在核对已建工时' : '当前没有剩余可分配人天，请增加时间段'),
+    syncingTasks && rangeCount > 0 && count > 0 && '正在核对已建工时',
     !meta && (error ? 'Task 创建信息读取失败，请关闭弹窗后重试' : '正在读取 Task 创建信息'),
     meta && !cost && '请选择工时成本归属',
     meta && !team && '请选择所属团队',
@@ -502,7 +560,10 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
     !inputTasks.length && '请至少填写一个阶段的人天',
     over && `${t.overAllocate}（${total} / ${count} 人天）`,
   ].filter((value): value is string => typeof value === 'string')
-  const changeRange = (key: string, patch: Partial<RangeDraft>) => setRanges(current => current.map(range => range.key === key ? { ...range, ...patch } : range))
+  const changeRange = (key: string, patch: Partial<RangeDraft>) => {
+    userEditedRangesRef.current = true
+    setRanges(current => current.map(range => range.key === key ? { ...range, ...patch } : range))
+  }
   /** Persist ranges first so creation always sees the exact saved revisions. */
   async function persistRanges(): Promise<Array<{ id: string; revision: number }>> {
     if (!ranges.length && !rangesChanged) throw new Error(t.rangeEmpty)
@@ -520,48 +581,46 @@ function GroupEditor({ itemKey, units: initialUnits, archivedUnits: initialArchi
     const next = sorted(data.units).map(unit => ({ key: unit.id, id: unit.id, revision: unit.revision,
       start: unit.start, end: unit.end, locked: unitHasCreatedTasks(unit, data.units) }))
     setRanges(next)
+    userEditedRangesRef.current = false
     return next.filter(range => range.id).map(range => ({ id: range.id!, revision: range.revision ?? 0 }))
   }
   async function saveRanges() {
-    setBusy(true); setError('')
-    try { await persistRanges(); onSaved(t.saved); onClose() } catch (error) { setError(errorText(error)) } finally { setBusy(false) }
+    setSubmitting(true); setError('')
+    try { await persistRanges(); onSaved(t.saved); onClose() } catch (error) { setError(errorText(error)) } finally { setSubmitting(false) }
   }
   async function create() {
-    setBusy(true); setError('')
+    setSubmitting(true); setError('')
     try {
       const claims = await persistRanges()
       if (over) throw new Error(`${t.overAllocate}：${total} > ${count} ${t.personDays}`)
       const result = await api<{ unit: WorktimeUnit; units?: WorktimeUnit[]; error?: string; notice?: string }>('/create', { units: claims, cost, team, category, ...(testCategory ? { testCategory } : {}), tasks: inputTasks })
       if (result.error) { onSaved(); setError(result.error) } else { onSaved(result.notice || t.createdMessage); onClose() }
-    } catch (error) { setError(errorText(error)) } finally { setBusy(false) }
+    } catch (error) { setError(errorText(error)) } finally { setSubmitting(false) }
   }
-  const renderSelect = (label: string, value: string, values: string[], change: (value: string) => void) => <label>{label}<select required value={value} disabled={busy} onChange={event => change(event.target.value)}><option value="">{t.placeholder}</option>{values.map(option => <option key={option}>{option}</option>)}</select></label>
-  return <Modal open title={`${t.edit} · ${itemKey}`} description={title} closeLabel={t.close} onClose={() => { if (!busy) onClose() }} className={css.dialog!}
-    footer={<><Button variant="ghost" disabled={busy} onClick={onClose}>{t.close}</Button><Button variant="outline" disabled={busy || (!rangeCount && !rangesChanged)} onClick={() => void saveRanges()}>{busy ? t.saving : t.saveRanges}</Button><Button variant="primary" disabled={busy || createBlockReasons.length > 0} onClick={() => void create()}>{busy ? t.creating : t.create}</Button></>}>
+  const renderSelect = (label: string, value: string, values: string[], change: (value: string) => void) => <label>{label}<select required value={value} disabled={submitting} onChange={event => change(event.target.value)}><option value="">{t.placeholder}</option>{values.map(option => <option key={option}>{option}</option>)}</select></label>
+  return <Modal open title={`${t.edit} · ${itemKey}`} description={title} closeLabel={t.close} onClose={() => { if (!submitting) onClose() }} className={css.dialog!}
+    footer={<><Button variant="ghost" disabled={submitting} onClick={onClose}>{t.close}</Button><Button variant="outline" disabled={submitting || (!rangeCount && !rangesChanged)} onClick={() => void saveRanges()}>{submitting ? t.saving : t.saveRanges}</Button><Button variant="primary" disabled={submitting || syncingTasks || createBlockReasons.length > 0} onClick={() => void create()}>{submitting ? t.creating : t.create}</Button></>}>
     <div className={css.form}>
       <div className={css.unitSummary}><span>{itemKey}</span><strong>{plannedCount} {t.days}</strong><TomatoLinkButton itemKey={itemKey} /></div>
-      <p className={css.help}>{t.createdAllocation} {createdDays} {t.personDays} · {t.currentCapacity} {count} {t.personDays}</p>
-      {!busy && createBlockReasons.length > 0 && <p className={css.error} role="alert">暂不能创建：{createBlockReasons.join('；')}。</p>}
+      <p className={css.help}>{t.createdAllocation} {createdDays} {t.personDays} · {t.currentCapacity} {count} {t.personDays}{syncingTasks ? '（核对最新工时中…）' : ''}</p>
+      {!submitting && !syncingTasks && meta && createBlockReasons.length > 0 && <p className={css.error} role="alert">暂不能创建：{createBlockReasons.join('；')}。</p>}
       <div className={css.stageHeading}><h3>{t.range}</h3><span>{ranges.length}</span></div>
       <p className={css.help}>{t.rangeHint}</p>
       <div className={css.ranges}>{ranges.map((range, index) => <div className={css.rangeRow} key={range.key}>
-        <input type="date" aria-label={`${t.start}${index + 1}`} value={range.start} disabled={range.locked || busy} onChange={event => changeRange(range.key, { start: event.target.value })} />
+        <input type="date" aria-label={`${t.start}${index + 1}`} value={range.start} disabled={range.locked || submitting} onChange={event => changeRange(range.key, { start: event.target.value })} />
         <span>—</span>
-        <input type="date" aria-label={`${t.end}${index + 1}`} min={range.start} value={range.end} disabled={range.locked || busy} onChange={event => changeRange(range.key, { end: event.target.value })} />
+        <input type="date" aria-label={`${t.end}${index + 1}`} min={range.start} value={range.end} disabled={range.locked || submitting} onChange={event => changeRange(range.key, { end: event.target.value })} />
         <small>{daysIn(range.start, range.end)} {t.days}{range.locked ? ` · ${t.created}` : ''}</small>
-        <button type="button" disabled={busy} aria-label={`${t.deleteRange} ${index + 1}`} title={t.rangeDeleteHint} onClick={() => setRanges(current => current.filter(value => value.key !== range.key))}>{t.deleteRange}</button>
+        <button type="button" disabled={submitting} aria-label={`${t.deleteRange} ${index + 1}`} title={t.rangeDeleteHint} onClick={() => { userEditedRangesRef.current = true; setRanges(current => current.filter(value => value.key !== range.key)) }}>{t.deleteRange}</button>
       </div>)}</div>
-      <button type="button" className={css.addRange} disabled={busy} onClick={() => setRanges(current => [...current, { key: crypto.randomUUID(), start: '', end: '' }])}>{t.addRange}</button>
-      {!meta && !error && <p role="status">{t.loading}</p>}
+      <button type="button" className={css.addRange} disabled={submitting} onClick={() => { userEditedRangesRef.current = true; setRanges(current => [...current, { key: crypto.randomUUID(), start: '', end: '' }]) }}>{t.addRange}</button>
+      {!meta && !error && <p role="status" className={css.help}>正在读取项目与团队配置…</p>}
       {meta && <><div className={css.twoColumns}><label>{t.project}<input readOnly value={meta.project} /></label><label>{t.sprint}<input readOnly value={meta.sprint || t.sprintEmpty} /></label>{renderSelect(t.cost, cost, meta.costs, setCost)}{renderSelect(t.category, category, categoryChoices, setCategory)}{category === '测试任务' && renderSelect(t.testCategory, testCategory, testChoices, setTestCategory)}<label>{t.owner}<input readOnly value={meta.assigneeName} /></label>{renderSelect(t.team, team, meta.teams, setTeam)}</div><p className={css.help}>{meta.suggestionSource}</p></>}
-      {hasCreated && <><div className={css.stageHeading}><h3>{t.createdAllocation}</h3><span>{createdDays} {t.personDays}</span></div>
-        {createdTasks.map((task, i) => <div className={css.result} key={task.itemKey || i}><strong>{t.stageLabels[task.stage as Stage]} · {task.title}</strong><small>{task.start} — {task.end} · {task.days} {t.personDays} · {t.created}</small>{task.itemKey && <div className={css.itemLink}><span>{task.itemKey}</span><TomatoLinkButton itemKey={task.itemKey} /></div>}{task.skipped?.length ? <small>{t.skippedFields}：{task.skipped.join('、')}</small> : null}</div>)}
-      </>}
       {rangeCount > 0 && <><div className={css.stageHeading}><h3>{t.currentStages}</h3><span>{t.total} <b>{total}</b> / {count} {t.personDays}{total < count - 1e-6 && <> · {t.unallocated} {Number((count - total).toFixed(2))}</>}</span></div>
       <p className={css.help}>{t.splitHint}</p>
       <div className={css.stages}>{stages.map(stage => <div key={stage} className={css.stageRow}>
-        <label>{t.stageLabels[stage]}<input type="number" min="0.5" step="0.5" inputMode="decimal" placeholder="0" disabled={busy} aria-label={`${t.stageLabels[stage]} ${t.personDays}`} value={drafts[stage].days} onChange={event => setDrafts(current => ({ ...current, [stage]: { ...current[stage], days: event.target.value } }))} /></label>
-        <label>{t.taskTitle}<input value={drafts[stage].title} disabled={busy} aria-label={`${t.stageLabels[stage]} ${t.taskTitle}`} onChange={event => setDrafts(current => ({ ...current, [stage]: { ...current[stage], title: event.target.value } }))} /></label>
+        <HalfDayInput id={`worktime-${itemKey}-${stage}`} label={t.stageLabels[stage]} value={drafts[stage].days} disabled={submitting} onChange={days => setDrafts(current => ({ ...current, [stage]: { ...current[stage], days } }))} />
+        <label>{t.taskTitle}<input value={drafts[stage].title} disabled={submitting} aria-label={`${t.stageLabels[stage]} ${t.taskTitle}`} onChange={event => setDrafts(current => ({ ...current, [stage]: { ...current[stage], title: event.target.value } }))} /></label>
       </div>)}</div>
       {over && <p className={css.error} role="alert">{t.overAllocate}：{total} &gt; {count} {t.personDays}</p>}
       </>}
