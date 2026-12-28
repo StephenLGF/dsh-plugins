@@ -1,50 +1,43 @@
-/* Shared Apple HIG pill capsule: neutral by default, tinted via --tag-tone (type tags only).
- *
- * The themable trio (border/text/background) is declared once on .tag via
- * custom properties and re-pointed by .toned. The interactive .toggle variant
- * therefore never re-declares color properties — its doubled selector
- * (author-button hardening) cannot out-specify .toned and swallow the tint. */
+/* Shared Apple HIG badge: compact rounded-rect on cards, pill for filter toggles. */
 .tag {
-  --tag-border-color: color-mix(in srgb, var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.09)) 85%, transparent);
+  --tag-border-color: color-mix(in srgb, var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.08)) 90%, transparent);
   --tag-text-color: var(--dsw-alias-label-secondary, #6e6e73);
-  --tag-bg-color: color-mix(in srgb, var(--dsw-alias-bg-overlay, rgba(118, 118, 128, 0.09)) 58%, transparent);
-  --tag-weight: 550;
+  --tag-bg-color: color-mix(in srgb, var(--dsw-alias-bg-overlay, rgba(118, 118, 128, 0.09)) 70%, transparent);
+  --tag-weight: 500;
   flex: 0 0 auto;
   max-width: 100%;
-  padding: 2px 9px;
+  padding: 2px 7px;
   overflow-wrap: anywhere;
   border: 0.5px solid var(--tag-border-color);
-  border-radius: 999px;
+  border-radius: 6px;
   color: var(--tag-text-color);
   background: var(--tag-bg-color);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: var(--tag-weight);
-  line-height: 1.4;
-  letter-spacing: -0.005em;
+  line-height: 1.35;
   white-space: normal;
-  transition: background 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
 }
 
 .toned {
-  --tag-border-color: color-mix(in srgb, var(--tag-tone) 30%, transparent);
+  --tag-border-color: color-mix(in srgb, var(--tag-tone) 24%, transparent);
   --tag-text-color: var(--tag-tone);
-  --tag-bg-color: color-mix(in srgb, var(--tag-tone) 12%, transparent);
-  --tag-weight: 600;
+  --tag-bg-color: color-mix(in srgb, var(--tag-tone) 10%, transparent);
+  --tag-weight: 500;
 }
 
-/* Interactive variant (filter chips): layout/button mechanics only. Color,
- * border and background stay inherited from .tag/.toned above. Doubles .tag
- * so host button base rules cannot bleed through. */
+/* Interactive variant (filter chips): rounded pill for easy scanning. */
 .tag.toggle {
   display: inline-flex;
   align-items: center;
   min-height: 26px;
-  padding: 2px 11px;
+  padding: 3px 11px;
+  border-radius: 999px;
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: var(--tag-weight);
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .tag.toggle:hover {
@@ -56,7 +49,7 @@
 }
 
 .tag.toned.toggle:hover {
-  background: color-mix(in srgb, var(--tag-tone) 18%, transparent);
+  background: color-mix(in srgb, var(--tag-tone) 16%, transparent);
 }
 
 .tag.toggle:focus-visible {

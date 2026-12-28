@@ -317,7 +317,7 @@ function ItemActionModal({
       </div>
 
       <div className="ag-sheet-section">
-        <span className="ag-sheet-label">Antigravity 对话联动</span>
+        <span className="ag-sheet-label">快捷操作</span>
         <div className="ag-action-grid">
           {canMessage ? (
             <>

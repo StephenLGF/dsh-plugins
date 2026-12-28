@@ -35,6 +35,16 @@ npx @deepseek-ai/dsh plugin --profile desktop add .
 
 安装前请先确认必备的 Gitee CLI 已配置完成，具体要求见下方“必备环境”。
 
+## 0.4.1 更新
+
+- **侧栏入口统一迁移至 `sidebar.panellist`**：
+  - 从 `sidebar.footer.action` 迁移到 `sidebar.panellist`（`order: 35`），使用直接返回 `<svg>` 的苹果风格番茄徽标 `IconTomatoBadge` 与面板文字基线对齐，并与 `tb` 控制台并排显示在左侧主面板列表。
+  - 统一 `TomatoBoardPanel` 的挂载/卸载数据生命周期，直接通过侧栏面板切换即可正常拉取与清理，无需依赖 `openWorkbench()` 预置状态。
+- **卡片与滚动条视觉精修**：
+  - 修复首卡聚焦框被容器裁切及鼠标点击后残留蓝框的问题（保留键盘 `Tab` 聚焦提示）。
+  - 泳道滚动条改为悬停显隐细滚动条，卡片外链按钮改为无边框轻图标，创建人名去除 `(username)` 后缀并归位卡片底部。
+  - 移除冗余左侧类型色条与悬停位移跳动，统一徽标圆角与字重层级。
+
 ## 0.4.0 更新
 
 - **Apple HIG / macOS Sequoia 视觉升级**：

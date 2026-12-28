@@ -198,3 +198,22 @@ export function IconBrandTomato({ size = 18 }: { size?: number }) {
     </svg>
   )
 }
+
+export function IconTomatoBadge({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="tomato-nav-badge" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FF6B57" />
+          <stop offset="55%" stopColor="#FF3B30" />
+          <stop offset="100%" stopColor="#D70040" />
+        </linearGradient>
+      </defs>
+      <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="url(#tomato-nav-badge)" />
+      <path d="M12 6.3C12 4.6 13.4 3.6 15.1 4.1C14 5.4 12.9 6.1 12 6.4C11.1 6.1 10 5.4 8.9 4.1C10.6 3.6 12 4.6 12 6.3Z" fill="#34C759" />
+      <rect x="5" y="8" width="3.8" height="10.2" rx="1.3" fill="#FFFFFF" fillOpacity="0.95" />
+      <rect x="10.1" y="8" width="3.8" height="7.1" rx="1.3" fill="#FFFFFF" fillOpacity="0.88" />
+      <rect x="15.2" y="8" width="3.8" height="8.8" rx="1.3" fill="#FFFFFF" fillOpacity="0.92" />
+    </svg>
+  )
+}

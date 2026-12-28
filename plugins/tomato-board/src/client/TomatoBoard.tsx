@@ -9,9 +9,9 @@ import {
   IconKanban,
   IconSearch,
   IconSliders,
+  IconTomatoBadge,
   IconUsers,
 } from './apple-icons.tsx'
-import type { CSSProperties } from 'react'
 import { typeTone } from './item-type-colors.ts'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
@@ -258,13 +258,8 @@ function closeWorkbench(ctx: Context) {
   ctx.layout.selectPanel(null)
 }
 
-function TomatoBoardAction({ wide, openWorkbench }: { wide: boolean; openWorkbench: () => void }) {
-  return (
-    <button className={css.sidebarAction} type="button" title="番茄工作台" onClick={openWorkbench}>
-      <span className={css.tomatoIcon} aria-hidden="true">T</span>
-      {wide && <span>番茄工作台</span>}
-    </button>
-  )
+function TomatoBoardSidebarIcon({ size = 18 }: Partial<PropsRuntime<'sidebar.panellist'>>) {
+  return <IconTomatoBadge size={size} />
 }
 
 function TomatoBoardTopbarAction({ openWorkbench }: { openWorkbench: () => void }) {
@@ -380,6 +375,12 @@ export interface TomatoBoardExternalControl {
   seq: number
 }
 
+function displayCreatorName(raw: string): string {
+  const trimmed = raw.trim()
+  const match = /^(.+?)\([^)]+\)$/u.exec(trimmed)
+  return match ? match[1]!.trim() : trimmed
+}
+
 function statusDotColor(status: string): string {
   if (/已完成|测试通过|测试完成|已关闭|已上线/u.test(status)) return '#34c759'
   if (/开发中|修复中|Bugfix|进行中/u.test(status)) return '#ff9500'
@@ -451,9 +452,13 @@ export function TomatoBoardPanel({
   const lastControlSeq = useRef(0)
 
   useEffect(() => {
-    if (!isAntigravity || board.open) return
     emit({ open: true, loaded: false, error: null })
-  }, [isAntigravity, board.open])
+    return () => {
+      refreshSequence += 1
+      refreshController?.abort(); refreshController = null
+      emit({ open: false, loading: false, selectedItem: null, loaded: false, error: null, successMessage: null })
+    }
+  }, [])
 
   useEffect(() => {
     if (!externalControl || externalControl.seq === lastControlSeq.current) return
@@ -491,7 +496,7 @@ export function TomatoBoardPanel({
       .catch(() => {})
   }, [board.open, directoryVersion])
   useEffect(() => {
-    if (!board.open || isAntigravity) return
+    if (isAntigravity) return
     // Selection changes cover new sessions and navigation from other entry points.
     // Metadata updates (streaming, titles, unread status) must not dismiss the board.
     let currentSession = ctx.sessions.list.getSnapshot().current
@@ -521,7 +526,7 @@ export function TomatoBoardPanel({
       unsubscribe()
       document.removeEventListener('click', closeOnSessionClick)
     }
-  }, [board.open, isAntigravity])
+  }, [isAntigravity])
   useEffect(() => {
     const closeFilterMenu = (event: PointerEvent) => {
       const menu = filterMenuRef.current
@@ -559,7 +564,6 @@ export function TomatoBoardPanel({
     }
     previous.clear()
   }, [laneOrder])
-  if (!board.open && !isAntigravity) return null
 
   function openItem(item: TomatoItem) {
     if (onItemSelect) {
@@ -926,13 +930,17 @@ export function TomatoBoardPanel({
                         const isMuted = mutedItems.has(item.itemKey)
                         const prio = priorityLabel(item.priority)
                         const prioColor = priorityTone(prio)
+                        const creatorName = item.creator ? displayCreatorName(item.creator) : ''
                         return (
                           <article
                             className={`${css.card} ${isMuted ? css.cardMuted : ''}`}
-                            style={{ '--card-tone': typeTone(item.itemType) } as CSSProperties}
                             key={item.itemKey}
                             tabIndex={0}
                             role="button"
+                            onMouseDown={event => {
+                              // Keep keyboard focus rings intact without leaving a stuck outline after click.
+                              if (event.button === 0) event.preventDefault()
+                            }}
                             onClick={() => openItem(item)}
                             onKeyDown={event => {
                               if (event.key === 'Enter' || event.key === ' ') {
@@ -975,11 +983,18 @@ export function TomatoBoardPanel({
                               </div>
                             </div>
                             <strong className={css.cardTitle}>{item.title}</strong>
-                            <div className={css.cardMeta}>
-                              <Tag tone={typeTone(item.itemType)}>{item.itemType}</Tag>
-                              {item.priority && <Tag tone={prioColor} title="优先级">{prio}</Tag>}
-                              {(item.workspaceName || item.workspaceKey) && <Tag title="空间">{item.workspaceName && item.workspaceKey && item.workspaceName !== item.workspaceKey ? item.workspaceName : item.workspaceKey || item.workspaceName}</Tag>}
-                              {item.creator && <span className={css.cardCreator} title="创建人">{item.creator}</span>}
+                            <div className={css.cardFooter}>
+                              <div className={css.cardMeta}>
+                                <Tag tone={typeTone(item.itemType)}>{item.itemType}</Tag>
+                                {item.priority && <Tag tone={prioColor} title="优先级">{prio}</Tag>}
+                                {(item.workspaceName || item.workspaceKey) && <Tag title="空间">{item.workspaceName && item.workspaceKey && item.workspaceName !== item.workspaceKey ? item.workspaceName : item.workspaceKey || item.workspaceName}</Tag>}
+                              </div>
+                              {creatorName && (
+                                <span className={css.cardCreator} title={item.creator}>
+                                  <i className={css.creatorDot} aria-hidden="true">{creatorName.slice(0, 1)}</i>
+                                  <span>{creatorName}</span>
+                                </span>
+                              )}
                             </div>
                           </article>
                         )
@@ -1370,23 +1385,22 @@ export const inject = ['slots', 'layout', 'sessions', 'workspaces', 'remote', 'r
 
 export function apply(ctx: Context): void {
   ctx.slots.inject('main', () => ctx.slots.register(
-    { name: 'main', key: 'tomato-board', id: 'tomato-board-panel' },
+    { name: 'main', key: 'tomato-board', id: 'tomato-board-panel', label: () => '番茄工作台' },
     () => <TomatoBoardPanel ctx={ctx} />,
   ))
   const openWorkbench = () => {
-    emit({ open: true, loaded: false, error: null })
     ctx.layout.selectPanel('tomato-board')
   }
   ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register(
     { name: 'conversation.session.header.actions', id: 'tomato-shortcut', order: 12 },
     props => <TomatoConversationShortcut {...props} ctx={ctx} />,
   ))
-  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register(
-    { name: 'sidebar.footer.action', id: 'tomato-board' },
-    props => <TomatoBoardAction {...props} openWorkbench={openWorkbench} />,
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+    { name: 'sidebar.panellist', id: 'tomato-board', order: 35, label: () => '番茄工作台' },
+    TomatoBoardSidebarIcon,
   ))
-  // The shell's session header is the visible top bar in the Web client.  Keep the
-  // sidebar shortcut as a compact fallback for narrow or collapsed layouts.
+  // Keep a quick launcher in the conversation session header for Web layouts
+  // where the left sidebar may be collapsed or narrow.
   ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register(
     { name: 'conversation.session.header.actions', id: 'tomato-board-topbar', order: 11 },
     () => <TomatoBoardTopbarAction openWorkbench={openWorkbench} />,

@@ -112,6 +112,16 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Crisp macOS-style thin scrollbars across every pane and modal */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 136, 0.28) transparent;
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: rgba(128, 128, 136, 0.28); border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(128, 128, 136, 0.48); }
+
 /* Primitives Shim: Apple HIG Buttons */
 .ag-btn {
   display: inline-flex;
@@ -181,12 +191,12 @@ body,
   display: flex;
   flex-direction: column;
   border: 0.5px solid var(--apple-border);
-  border-radius: 18px;
+  border-radius: 15px;
   background: var(--apple-surface-elevated);
   box-shadow: var(--dsw-shadow-lv3);
   color: var(--apple-text-primary);
   overflow: hidden;
-  animation: ag-scale-in 200ms var(--apple-spring);
+  animation: ag-scale-in 180ms var(--apple-spring);
 }
 .ag-modal-header {
   flex: none;

@@ -6,7 +6,7 @@
 
 | 插件 | 平台 / 包名 | 说明 |
 | --- | --- | --- |
-| [番茄工作台](./plugins/tomato-board) | DeepSeek Harness · `@stephen1620/dsh-tomato-board` | Apple HIG 风格事项看板、任务日历、PR 助手、团队管理与原生对话联动（0.4.0） |
+| [番茄工作台](./plugins/tomato-board) | DeepSeek Harness · `@stephen1620/dsh-tomato-board` | Apple HIG 风格事项看板、任务日历、PR 助手、团队管理与原生对话联动（0.4.1） |
 | [Tomato Studio](./antigravity/tomato-board) | Antigravity（反重力） · `tomato-board` | 基于 MCP App 的完整可视化番茄工作台（侧栏 + 副屏入口，复用全部 4 个页签与本地排期） |
 | [项目地图](./plugins/project-map) | DeepSeek Harness · `@stephen1620/dsh-project-map` | 对话区项目地图、X6 图形树、代码引用与仓库内保存（0.1.0，本地实现） |
 
@@ -14,6 +14,9 @@ Harness 插件在 `plugins/` 下独立维护，拥有自己的 README、版本�
 
 ## 最近升级内容
 
+- **0.4.1 · 侧栏入口统一与卡片细节打磨**：
+  - Harness 侧栏入口由 `sidebar.footer.action` 统一迁移至 `sidebar.panellist`（`order: 35`，直接 SVG 苹果风格番茄图标 `IconTomatoBadge`，与 `tb` 控制台并排显示），并统一 `TomatoBoardPanel` 的挂载/卸载生命周期。
+  - 看板卡片与滚动条视觉精修：修复首卡聚焦框被裁切及鼠标点击残留焦点框、悬停显隐细滚动条、外链按钮改为无边框轻图标、精简创建人名并归位卡片底部、移除冗余左侧色条与悬停跳动。
 - **Apple HIG / macOS Sequoia 视觉重构（`tomato-board`）**：
   - 新增 SF-Symbol 风格矢量图标集，统一替换原有 Unicode 符号。
   - Harness 端升级为单行三列统一顶栏 + 居中 Segmented Control；事项看板与团队管理的操作栏下移至页内子工具栏，切换页签零位移。
